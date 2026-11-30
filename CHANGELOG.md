@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.48] - 2026-11-30
+### Fixed
+- Match a literal closing bracket in job and artifact glob filters (for example, `[]]`), via the Doublestar update in [#221](https://github.com/avivsinai/jenkins-cli/pull/221).
+
+
 ## [0.0.47] - 2026-11-19
 ### Fixed
 - List more than 100 builds with `jk run ls --limit` and follow cursors through older retained builds. Contributed by benjamin-di in [#214](https://github.com/avivsinai/jenkins-cli/pull/214).
