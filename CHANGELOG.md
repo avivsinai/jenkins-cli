@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Require Go 1.26.12, `golang.org/x/net` 0.64.0 and `golang.org/x/crypto` 0.61.0 to address published dependency advisories.
+
 ## [0.0.48] - 2026-11-30
 ### Fixed
 - Match a literal closing bracket in job and artifact glob filters (for example, `[]]`), via the Doublestar update in [#221](https://github.com/avivsinai/jenkins-cli/pull/221).
