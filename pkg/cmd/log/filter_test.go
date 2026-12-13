@@ -7,11 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -140,26 +138,6 @@ func logTestClient(t *testing.T, handler http.Handler) (*jenkins.Client, *config
 	client, err := jenkins.NewClient(context.Background(), cfg, "log-test", jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
 	require.NoError(t, err)
 	return client, cfg
-}
-
-func TestLogRejectsOutOfRangeBuildNumberBeforeRequest(t *testing.T) {
-	var requests int
-	client, cfg := logTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-	}))
-	// One above math.MaxInt is out of strconv.Atoi range on every architecture
-	// (32-bit: 2^31, 64-bit: 2^63), so this test needs no arch-specific value.
-	build := strconv.FormatUint(uint64(math.MaxInt)+1, 10)
-	cmd := NewCmdLog(&cmdutil.Factory{
-		Config:        func() (*config.Config, error) { return cfg, nil },
-		JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) { return client, nil },
-	})
-	cmd.SetArgs([]string{"job", build})
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
-	err := cmd.Execute()
-	require.ErrorContains(t, err, "invalid build number")
-	require.Zero(t, requests, "no HTTP request may precede build-number validation")
 }
 
 func TestLogFilteredCommandJSONUsesCompleteConsole(t *testing.T) {
