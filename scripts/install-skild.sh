@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# To update, change the version and replace only the base64 string below with the part after sha512- from npm view skild@<version> dist.integrity.
 version=0.13.1
 # The SHA-512 digest is the hex form of npm's published SRI value.
 expected_sha512=$(node -e 'process.stdout.write(Buffer.from("Vki0dO8aYZKm8BfnWuR35a4QFASUX8OwfHoJF5klCowferqEpe21jnMp2kWVC/ZEZRkR5Y0rwGzQBNYuSOLVwg==", "base64").toString("hex"))')
