@@ -93,7 +93,7 @@ func runLog(cmd *cobra.Command, f *cmdutil.Factory, opts *logOptions) error {
 		return err
 	}
 
-	num, err := strconv.ParseInt(opts.buildString, 10, 64)
+	num, err := strconv.Atoi(opts.buildString)
 	if err != nil {
 		return fmt.Errorf("invalid build number: %w", err)
 	}
@@ -130,17 +130,17 @@ func runLog(cmd *cobra.Command, f *cmdutil.Factory, opts *logOptions) error {
 	}
 
 	if opts.stepID != "" {
-		return renderStepLog(cmd, client, opts, num, detail, status, result)
+		return renderStepLog(cmd, client, opts, int64(num), detail, status, result)
 	}
 
 	if opts.follow {
 		if shared.WantsJSON(cmd) || shared.WantsYAML(cmd) {
 			return errors.New("--json/--yaml not supported with --follow")
 		}
-		return streamLogFollow(cmd, client, opts, int(num), detail, status, result)
+		return streamLogFollow(cmd, client, opts, num, detail, status, result)
 	}
 
-	return renderLogSnapshot(cmd, client, opts, int(num), detail, status, result)
+	return renderLogSnapshot(cmd, client, opts, num, detail, status, result)
 }
 
 func streamLogFollow(cmd *cobra.Command, client *jenkins.Client, opts *logOptions, buildNumber int, detail *runDetail, status, result string) error {
