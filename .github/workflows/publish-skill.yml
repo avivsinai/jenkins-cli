@@ -28,8 +28,17 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Install skild
-        run: npm install -g skild
+      - name: Check out the workflow's skild installer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: scripts/install-skild.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: .workflow-tools
+
+      - name: Install verified skild v0.13.1
+        run: ./.workflow-tools/scripts/install-skild.sh
 
       - name: Configure skild auth
         run: |
