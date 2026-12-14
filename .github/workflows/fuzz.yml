@@ -19,9 +19,12 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./pkg/cmd/log -run='^$' -fuzz='^FuzzConsoleTail$' -fuzztime=60s -parallel=2
+      - run: go test ./pkg/cmd/shared -run='^$' -fuzz='^FuzzTestReportDecode$' -fuzztime=60s -parallel=2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
           name: property-failures
-          path: pkg/cmd/log/testdata/fuzz/
+          path: |
+            pkg/cmd/log/testdata/fuzz/
+            pkg/cmd/shared/testdata/fuzz/
           if-no-files-found: ignore
