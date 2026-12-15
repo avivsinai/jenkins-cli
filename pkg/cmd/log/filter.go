@@ -43,7 +43,7 @@ func hasLogFilters(opts *logOptions) bool {
 	return opts.tailLines > 0 || opts.grep != nil
 }
 
-func collectFilteredLog(ctx context.Context, client *jenkins.Client, opts *logOptions, buildNumber int) ([]byte, bool, error) {
+func collectFilteredLog(ctx context.Context, client *jenkins.Client, opts *logOptions, buildNumber int) ([]byte, bool, uint64, error) {
 	// consoleText streams the complete, already-finished console. Do not apply
 	// the legacy progressive snapshot limit before selecting its tail.
 	path := fmt.Sprintf("/%s/%d/consoleText", jenkins.EncodeJobPath(opts.jobPath), buildNumber)
@@ -51,15 +51,15 @@ func collectFilteredLog(ctx context.Context, client *jenkins.Client, opts *logOp
 		SetHeader("Accept", "text/plain").SetDoNotParseResponse(true)
 	resp, err := client.DoRaw(req, http.MethodGet, path, nil)
 	if err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	body := resp.RawBody()
 	if body == nil {
-		return nil, false, errors.New("console log returned an empty response body")
+		return nil, false, 0, errors.New("console log returned an empty response body")
 	}
 	defer func() { _ = body.Close() }()
 	if resp.StatusCode() >= 400 {
-		return nil, false, fmt.Errorf("collect log for %s #%d: %s", opts.jobPath, buildNumber, resp.Status())
+		return nil, false, 0, fmt.Errorf("collect log for %s #%d: %s", opts.jobPath, buildNumber, resp.Status())
 	}
 	return selectLogLines(ctx, body, opts)
 }
@@ -76,7 +76,7 @@ func consoleLines(data []byte, atEOF bool) (int, []byte, error) {
 	return 0, nil, nil
 }
 
-func selectLogLines(ctx context.Context, input io.Reader, opts *logOptions) ([]byte, bool, error) {
+func selectLogLines(ctx context.Context, input io.Reader, opts *logOptions) ([]byte, bool, uint64, error) {
 	maxBytes := opts.maxBytes
 	if maxBytes <= 0 {
 		maxBytes = 2 * 1024 * 1024
@@ -89,11 +89,11 @@ func selectLogLines(ctx context.Context, input io.Reader, opts *logOptions) ([]b
 	omitted := false
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
-			return nil, false, err
+			return nil, false, 0, err
 		}
 		line := scanner.Bytes()
 		if len(line) > maxFilteredLineBytes {
-			return nil, false, fmt.Errorf("console line exceeds %d bytes; cannot select an exact log tail", maxFilteredLineBytes)
+			return nil, false, 0, fmt.Errorf("console line exceeds %d bytes; cannot select an exact log tail", maxFilteredLineBytes)
 		}
 		text := line
 		if bytes.HasSuffix(text, []byte{'\n'}) {
@@ -108,7 +108,7 @@ func selectLogLines(ctx context.Context, input io.Reader, opts *logOptions) ([]b
 		case opts.tailLines > 0:
 			for selected.lines >= opts.tailLines || selected.size+len(line) > maxBytes {
 				if selected.lines == 0 {
-					return nil, false, fmt.Errorf("console line exceeds the %d-byte output budget", maxBytes)
+					return nil, false, 0, fmt.Errorf("console line exceeds the %d-byte output budget", maxBytes)
 				}
 				selected.dropLine()
 			}
@@ -122,10 +122,10 @@ func selectLogLines(ctx context.Context, input io.Reader, opts *logOptions) ([]b
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, false, fmt.Errorf("scan console log (maximum line %d bytes): %w", maxFilteredLineBytes, err)
+		return nil, false, 0, fmt.Errorf("scan console log (maximum line %d bytes): %w", maxFilteredLineBytes, err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	if opts.tailLines > 0 {
 		wanted := matched
@@ -134,7 +134,7 @@ func selectLogLines(ctx context.Context, input io.Reader, opts *logOptions) ([]b
 		}
 		omitted = uint64(selected.lines) < wanted
 	}
-	return selected.bytes(), omitted, nil
+	return selected.bytes(), omitted, matched, nil
 }
 
 // lineRing stores at most the output byte budget regardless of the requested

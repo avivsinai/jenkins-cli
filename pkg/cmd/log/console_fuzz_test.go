@@ -20,7 +20,7 @@ func FuzzConsoleTail(f *testing.F) {
 		}
 		want := strings.Join(lines[max(0, len(lines)-int(count)):], "")
 		opts := &logOptions{tailLines: int(count), maxBytes: len(text) + 1}
-		got, truncated, err := selectLogLines(t.Context(), strings.NewReader(text), opts)
+		got, truncated, _, err := selectLogLines(t.Context(), strings.NewReader(text), opts)
 		if err != nil || truncated || string(got) != want {
 			t.Fatalf("tail %d: got %q, truncated=%t, err=%v, want %q", count, got, truncated, err, want)
 		}
