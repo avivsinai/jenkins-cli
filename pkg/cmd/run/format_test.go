@@ -1,6 +1,7 @@
 package run
 
 import (
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,11 +16,12 @@ func TestCollectRerunParametersSkipsNilValues(t *testing.T) {
 		},
 	}
 
-	got := collectRerunParameters(detail)
+	got, err := collectRerunParameters(detail)
 
-	require.Equal(t, map[string]string{
-		"STRING_VALUE": "hello",
-		"BOOL_VALUE":   "true",
+	require.NoError(t, err)
+	require.Equal(t, url.Values{
+		"STRING_VALUE": {"hello"},
+		"BOOL_VALUE":   {"true"},
 	}, got)
 	require.NotContains(t, got, "NIL_VALUE")
 }
@@ -59,10 +61,11 @@ func TestCollectRerunParametersUsesActionParametersWhenNeeded(t *testing.T) {
 		},
 	}
 
-	got := collectRerunParameters(detail)
+	got, err := collectRerunParameters(detail)
 
-	require.Equal(t, map[string]string{
-		"FROM_ACTION": "build#42",
+	require.NoError(t, err)
+	require.Equal(t, url.Values{
+		"FROM_ACTION": {"build#42"},
 	}, got)
 	require.NotContains(t, got, "EMPTY_RUN_PARAM")
 }
@@ -77,12 +80,13 @@ func TestCollectRerunParametersPreservesZeroValues(t *testing.T) {
 		},
 	}
 
-	got := collectRerunParameters(detail)
+	got, err := collectRerunParameters(detail)
 
-	require.Equal(t, map[string]string{
-		"EMPTY_STR":  "",
-		"ZERO_INT":   "0",
-		"FALSE_BOOL": "false",
+	require.NoError(t, err)
+	require.Equal(t, url.Values{
+		"EMPTY_STR":  {""},
+		"ZERO_INT":   {"0"},
+		"FALSE_BOOL": {"false"},
 	}, got)
 	require.NotContains(t, got, "NIL_VAL")
 }
