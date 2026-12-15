@@ -259,6 +259,12 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return fmt.Errorf("inspect artifact destination %q: %w", destPath, statErr)
 	}
+	mode := os.FileMode(0o666)
+	if statErr == nil {
+		mode = info.Mode().Perm()
+	} else {
+		mode &= ^currentUmask()
+	}
 
 	file, err := os.CreateTemp(filepath.Dir(destPath), ".jk-artifact-*")
 	if err != nil {
@@ -281,6 +287,9 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 
 	if _, err = io.Copy(file, body); err != nil {
 		return fmt.Errorf("write artifact %q: %w", destPath, err)
+	}
+	if err = file.Chmod(mode); err != nil {
+		return fmt.Errorf("set artifact permissions %q: %w", destPath, err)
 	}
 	if err = file.Close(); err != nil {
 		closed = true
