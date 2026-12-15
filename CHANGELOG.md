@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Stop retrying timed-out Jenkins requests. Set `JK_TIMEOUT` to change the default 30-second timeout for non-streaming requests.
 
+### Added
+- `jk log --tail/--grep`: human output now shows `[showing last N of M lines]` when the tail hides earlier lines, and JSON/YAML output gains `totalLines` with the number of matching lines.
+
 ## [0.0.50] - 2026-12-14
 ### Changed
 - Publish skills with a pinned version of Skild and locked dependencies.
