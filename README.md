@@ -137,6 +137,10 @@ jk log team/app/pipeline 128 --grep '(?i)error|fail' --tail 20 --json # last 20 
 jk artifact download team/app/pipeline 128 -p "**/*.xml" -o out/
 ```
 
+Artifact downloads replace an existing regular file only after the download
+completes and keep its permissions. The command refuses a destination that
+is a symlink or another non-regular file.
+
 Mutating commands do not automatically retry transport failures: Jenkins may
 have accepted the action before its reply was lost. Check the server state
 before submitting again. Read retries and one authentication/crumb refresh after

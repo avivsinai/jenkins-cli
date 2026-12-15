@@ -23,27 +23,74 @@ func (f *fakeArtifactResponse) RawBody() io.ReadCloser { return f.body }
 
 type trackingCloser struct {
 	io.Reader
-	closed bool
+	closeCalls int
+	closeErr   error
 }
 
 func (t *trackingCloser) Close() error {
-	t.closed = true
-	return nil
+	t.closeCalls++
+	return t.closeErr
 }
 
 func TestSaveArtifactCopyErrorPreservesExistingFile(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "report.txt")
 	require.NoError(t, os.WriteFile(dest, []byte("valuable original\n"), 0o600))
+	copyErr := errors.New("connection reset")
+	closeErr := errors.New("response close failed")
 	body := &trackingCloser{Reader: io.MultiReader(
 		strings.NewReader("partial"),
-		&errorReader{err: errors.New("connection reset")},
-	)}
+		&errorReader{err: copyErr},
+	), closeErr: closeErr}
 
 	err := saveArtifact(dest, body)
-	require.Error(t, err)
+	require.ErrorIs(t, err, copyErr)
+	require.ErrorIs(t, err, closeErr)
+	require.Equal(t, 1, body.closeCalls)
 	contents, readErr := os.ReadFile(dest)
 	require.NoError(t, readErr)
 	require.Equal(t, "valuable original\n", string(contents), "failed download must preserve the existing destination")
+}
+
+func TestSaveArtifactCloseErrorLeavesDestinationUntouched(t *testing.T) {
+	closeErr := errors.New("response close failed")
+	for _, name := range []string{"existing", "missing"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			dest := filepath.Join(dir, "report.txt")
+			if name == "existing" {
+				require.NoError(t, os.WriteFile(dest, []byte("original\n"), 0o600))
+			}
+			body := &trackingCloser{Reader: strings.NewReader("complete replacement\n"), closeErr: closeErr}
+
+			require.ErrorIs(t, saveArtifact(dest, body), closeErr)
+			require.Equal(t, 1, body.closeCalls)
+
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			if name == "existing" {
+				require.Len(t, entries, 1, "the temporary file should be removed")
+				contents, err := os.ReadFile(dest)
+				require.NoError(t, err)
+				require.Equal(t, "original\n", string(contents))
+			} else {
+				require.Empty(t, entries, "neither destination nor temporary file should remain")
+			}
+		})
+	}
+}
+
+func TestSaveArtifactRejectsDirectoryDestination(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "report.txt")
+	require.NoError(t, os.Mkdir(dest, 0o700))
+	body := &trackingCloser{Reader: strings.NewReader("replacement\n")}
+
+	require.ErrorContains(t, saveArtifact(dest, body), "is not a regular file")
+	require.Equal(t, 1, body.closeCalls)
+	require.DirExists(t, dest)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
 }
 
 type errorReader struct{ err error }
@@ -80,7 +127,7 @@ func TestEnsureArtifactResponse_ErrorsOnNonSuccess(t *testing.T) {
 	body, err := ensureArtifactResponse("bad.txt", resp)
 	require.Error(t, err)
 	require.Nil(t, body)
-	require.True(t, rc.closed, "expected response body to be closed")
+	require.Equal(t, 1, rc.closeCalls, "expected response body to be closed once")
 }
 
 func TestEnsureArtifactResponse_ReturnsBodyOnSuccess(t *testing.T) {
@@ -94,7 +141,7 @@ func TestEnsureArtifactResponse_ReturnsBodyOnSuccess(t *testing.T) {
 	body, err := ensureArtifactResponse("good.txt", resp)
 	require.NoError(t, err)
 	require.Equal(t, rc, body)
-	require.False(t, rc.closed, "body should not be closed on success")
+	require.Zero(t, rc.closeCalls, "body should not be closed on success")
 }
 
 func TestEnsureArtifactResponse_EmptyBody(t *testing.T) {

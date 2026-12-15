@@ -242,8 +242,7 @@ func fetchArtifacts(cmd *cobra.Command, f *cmdutil.Factory, jobPath, buildNumber
 	return resp.Artifacts, nil
 }
 
-// ErrSymlinkDestination is returned when the artifact destination is a symlink;
-// writing through it would clobber the link's target.
+// ErrSymlinkDestination is returned when the artifact destination is a symlink.
 var ErrSymlinkDestination = errors.New("refusing to write through a symlink")
 
 func randomSuffix() string {
@@ -255,13 +254,18 @@ func randomSuffix() string {
 }
 
 func saveArtifact(destPath string, body io.ReadCloser) (err error) {
+	bodyClosed := false
+	closeBody := func() error {
+		bodyClosed = true
+		if err := body.Close(); err != nil {
+			return fmt.Errorf("close artifact body: %w", err)
+		}
+		return nil
+	}
 	defer func() {
-		if cerr := body.Close(); cerr != nil {
-			closeErr := fmt.Errorf("close artifact body: %w", cerr)
-			if err != nil {
+		if !bodyClosed {
+			if closeErr := closeBody(); closeErr != nil {
 				err = errors.Join(err, closeErr)
-			} else {
-				err = closeErr
 			}
 		}
 	}()
@@ -272,6 +276,9 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 	}
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return fmt.Errorf("inspect artifact destination %q: %w", destPath, statErr)
+	}
+	if statErr == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("artifact destination %q is not a regular file", destPath)
 	}
 
 	tmpPath := filepath.Join(filepath.Dir(destPath), ".jk-artifact-"+randomSuffix())
@@ -308,16 +315,21 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 	if _, err = io.Copy(file, body); err != nil {
 		return fmt.Errorf("write artifact %q: %w", destPath, err)
 	}
+	// A failed response close is still a failed download. Report it before
+	// replacing the destination; the deferred cleanup removes only the temp.
+	if err = closeBody(); err != nil {
+		return err
+	}
 	if statErr == nil {
 		if err = file.Chmod(info.Mode().Perm()); err != nil {
 			return fmt.Errorf("set artifact permissions %q: %w", destPath, err)
 		}
 	}
-	if err = file.Close(); err != nil {
-		closed = true
-		return fmt.Errorf("close file %q: %w", tmpPath, err)
-	}
+	closeErr := file.Close()
 	closed = true
+	if closeErr != nil {
+		return fmt.Errorf("close file %q: %w", tmpPath, closeErr)
+	}
 	if err = os.Rename(tmpPath, destPath); err != nil {
 		return fmt.Errorf("replace artifact %q: %w", destPath, err)
 	}

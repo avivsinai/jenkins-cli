@@ -1463,10 +1463,9 @@ func newRunRerunCmd(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			params := collectRerunParameters(*detail)
-			form := make(url.Values, len(params))
-			for name, value := range params {
-				form.Set(name, value)
+			form, err := collectRerunParameters(*detail)
+			if err != nil {
+				return err
 			}
 			resp, err := triggerBuild(client, args[0], form)
 			if err != nil {

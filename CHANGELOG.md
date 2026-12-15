@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
-- `jk artifact download` refuses a symlinked destination and preserves an existing destination file (and its permissions) when a download fails.
+- `jk artifact download` preserves an existing file when a download fails, keeps its permissions on replacement, and refuses non-regular destinations such as symlinks.
+
+## [0.0.52] - 2026-12-15
+### Fixed
+- `jk run rerun` preserves every value of a multi-value build parameter.
+- `jk cred create-secret` submits the credential payload in Jenkins' `json` form field.
+- `jk auth login` keeps the previous context, active selection and token when storing new credentials fails.
+
 
 ## [0.0.51] - 2026-12-15
 ### Changed

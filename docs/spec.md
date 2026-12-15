@@ -356,6 +356,7 @@ lookup failures are errors rather than silently selecting a library checkout.
 - `jk artifact download` accepts `--pattern` globs (default `**/*`) using case-sensitive matching consistent with Go filepath globbing.
 - Duplicate artifact names across directories are all downloaded unless `--unique` is set (warn otherwise).
 - Preserve artifact-relative directory structure under the output directory unless `--flat` is supplied.
+- A failed download leaves the previous destination for that artifact untouched. Successful replacements retain its permissions; symlinks and other non-regular destinations are refused.
 - Exit with code 3 when no artifacts match filters and `--allow-empty` is not set.
 
 ### 9.12 Error messaging standard

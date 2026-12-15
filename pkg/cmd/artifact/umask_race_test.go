@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -14,19 +15,25 @@ import (
 func TestSaveArtifactNewFileRespectsUmask(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "fresh.txt")
-	body := io.NopCloser(strings.NewReader("new content\n"))
+	reference := filepath.Join(dir, "reference.txt")
+	require.NoError(t, os.WriteFile(reference, nil, 0o666))
+	want, err := os.Stat(reference)
+	require.NoError(t, err)
 
+	body := io.NopCloser(strings.NewReader("new content\n"))
 	require.NoError(t, saveArtifact(dest, body))
 	info, err := os.Stat(dest)
 	require.NoError(t, err)
-	perm := info.Mode().Perm()
-	require.Equal(t, perm&0o022, os.FileMode(0), "group/other write bits must not be set regardless of umask: %v", perm)
+	require.Equal(t, want.Mode().Perm(), info.Mode().Perm(), "match ordinary file creation on this filesystem")
 }
 
 func TestSaveArtifactExistingFileKeepsPermissions(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "exists.txt")
-	require.NoError(t, os.WriteFile(dest, []byte("original\n"), 0o640))
+	require.NoError(t, os.WriteFile(dest, []byte("original\n"), 0o600))
+	require.NoError(t, os.Chmod(dest, 0o640))
+	want, err := os.Stat(dest)
+	require.NoError(t, err)
 	body := io.NopCloser(strings.NewReader("replacement\n"))
 
 	require.NoError(t, saveArtifact(dest, body))
@@ -35,7 +42,7 @@ func TestSaveArtifactExistingFileKeepsPermissions(t *testing.T) {
 	require.Equal(t, "replacement\n", string(contents))
 	info, err := os.Stat(dest)
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o640), info.Mode().Perm())
+	require.Equal(t, want.Mode().Perm(), info.Mode().Perm())
 }
 
 func TestSaveArtifactRefusesSymlinkDestination(t *testing.T) {
@@ -43,8 +50,13 @@ func TestSaveArtifactRefusesSymlinkDestination(t *testing.T) {
 	target := filepath.Join(dir, "target.txt")
 	require.NoError(t, os.WriteFile(target, []byte("do not touch\n"), 0o600))
 	link := filepath.Join(dir, "link.txt")
-	require.NoError(t, os.Symlink(target, link))
-	body := io.NopCloser(strings.NewReader("malicious\n"))
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create symlinks on this Windows runner: %v", err)
+		}
+		require.NoError(t, err)
+	}
+	body := io.NopCloser(strings.NewReader("replacement\n"))
 
 	err := saveArtifact(link, body)
 	require.Error(t, err)
