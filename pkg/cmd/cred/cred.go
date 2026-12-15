@@ -1,6 +1,7 @@
 package cred
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -251,7 +252,12 @@ func newCredCreateSecretCmd(f *cmdutil.Factory) *cobra.Command {
 				},
 			}
 
-			resp, err := client.DoRaw(client.NewRequest().SetBody(body), http.MethodPost, path, nil)
+			payload, err := json.Marshal(body)
+			if err != nil {
+				return fmt.Errorf("encode credential: %w", err)
+			}
+			req := client.NewRequest().SetFormDataFromValues(url.Values{"json": {string(payload)}})
+			resp, err := client.DoRaw(req, http.MethodPost, path, nil)
 			if err != nil {
 				return err
 			}

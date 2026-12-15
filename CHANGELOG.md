@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Fixed
 - `jk run rerun` preserves every value of a multi-value build parameter.
+- `jk cred create-secret` submits the credential payload in Jenkins' `json` form field.
 - `jk auth login` keeps the previous context, active selection and token when storing new credentials fails.
 
 ## [0.0.51] - 2026-12-15
