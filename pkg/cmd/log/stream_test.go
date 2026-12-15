@@ -18,7 +18,7 @@ import (
 	"github.com/avivsinai/jenkins-cli/pkg/cmdutil"
 )
 
-func TestLogFollowWaitsForFinalResultAndUsesItsExitCode(t *testing.T) {
+func TestLogFollowWaitsForFinalResult(t *testing.T) {
 	statusRequests := 0
 	client, cfg := logTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -50,9 +50,7 @@ func TestLogFollowWaitsForFinalResultAndUsesItsExitCode(t *testing.T) {
 	cmd.SetArgs([]string{"app", "7", "--follow", "--interval", "1ms"})
 
 	err := cmd.Execute()
-	var exitErr *cmdutil.ExitError
-	require.ErrorAs(t, err, &exitErr, "log --follow must return the final FAILURE exit code, not succeed while the build is running")
-	require.Equal(t, 11, exitErr.Code)
+	require.NoError(t, err, "log --follow must succeed on a FAILURE result; only run --follow/view/watch map results to exit codes")
 	require.Equal(t, 2, statusRequests, "log --follow must poll the build again after the progressive stream ends")
 	require.Contains(t, out.String(), "Run status: FAILURE", "log --follow must print the freshly fetched final result")
 }

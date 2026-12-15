@@ -197,29 +197,7 @@ func streamLogFollow(cmd *cobra.Command, client *jenkins.Client, opts *logOption
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Run status: %s", result)
 		_, _ = fmt.Fprintln(cmd.OutOrStdout())
 	}
-	if code := logExitCode(result); code != 0 {
-		return shared.NewExitError(code, "")
-	}
 	return nil
-}
-
-func logExitCode(result string) int {
-	switch result {
-	case "SUCCESS":
-		return 0
-	case "UNSTABLE":
-		return 10
-	case "FAILURE":
-		return 11
-	case "ABORTED":
-		return 12
-	case "NOT_BUILT":
-		return 13
-	case "RUNNING":
-		return 14
-	default:
-		return 0
-	}
 }
 
 func renderLogSnapshot(cmd *cobra.Command, client *jenkins.Client, opts *logOptions, buildNumber int, detail *runDetail, status, result string) error {

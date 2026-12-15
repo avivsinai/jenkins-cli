@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
-- `jk log --follow` waits for the final build result and uses its exit code instead of succeeding when the progressive log ends early.
+- `jk log --follow` waits for the build to finish and prints the final run status instead of exiting when the progressive log ends early.
 
 ## [0.0.51] - 2026-12-15
 ### Changed
