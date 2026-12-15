@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,17 +20,95 @@ import (
 )
 
 func TestLogFollowWaitsForFinalResult(t *testing.T) {
-	statusRequests := 0
+	for _, tc := range []struct {
+		name       string
+		final      string
+		wantStatus string
+		completed  bool
+		plain      bool
+	}{
+		{name: "failed build still exits zero", final: `{"building":false,"result":"FAILURE"}`, wantStatus: "FAILURE"},
+		{name: "missing result does not reuse stale value", final: `{"building":false}`, wantStatus: "UNKNOWN"},
+		{name: "null result does not reuse stale value", final: `{"building":false,"result":null}`, wantStatus: "UNKNOWN"},
+		{name: "already finished without result", final: `{"building":false,"result":null}`, wantStatus: "UNKNOWN", completed: true},
+		{name: "plain output still waits", final: `{"building":false,"result":"FAILURE"}`, plain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var statusRequests atomic.Int32
+			var logStreamed atomic.Bool
+			client, cfg := logTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/job/app/7/api/json":
+					w.Header().Set("Content-Type", "application/json")
+					switch statusRequests.Add(1) {
+					case 1:
+						if !tc.completed {
+							_, _ = io.WriteString(w, `{"building":true,"result":null}`)
+							return
+						}
+					case 2:
+						if !logStreamed.Load() {
+							t.Error("status poll started before the progressive log was requested")
+						}
+						_, _ = io.WriteString(w, `{"building":true,"result":"UNSTABLE"}`)
+						return
+					}
+					_, _ = io.WriteString(w, tc.final)
+				case "/job/app/7/logText/progressiveText":
+					logStreamed.Store(true)
+					w.Header().Set("X-More-Data", "false")
+					_, _ = io.WriteString(w, "done\n")
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			f := &cmdutil.Factory{
+				Config: func() (*config.Config, error) { return cfg, nil },
+				JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) {
+					return client, nil
+				},
+			}
+			var out bytes.Buffer
+			cmd := NewCmdLog(f)
+			cmd.SetOut(&out)
+			cmd.SetErr(io.Discard)
+			args := []string{"app", "7", "--follow", "--interval", "1ms"}
+			if tc.plain {
+				args = append(args, "--plain")
+			}
+			cmd.SetArgs(args)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			require.NoError(t, cmd.ExecuteContext(ctx), "log --follow must not map build results to exit codes")
+			if tc.completed {
+				require.EqualValues(t, 1, statusRequests.Load(), "an already finished build needs no extra status polls")
+			} else {
+				require.EqualValues(t, 3, statusRequests.Load(), "log --follow must poll after the stream ends until the build finishes")
+			}
+			if tc.plain {
+				require.Equal(t, "done\n", out.String())
+			} else {
+				require.Contains(t, out.String(), "done\n\nRun status: "+tc.wantStatus+"\n")
+				require.NotContains(t, out.String(), "SUCCESS")
+				require.NotContains(t, out.String(), "UNSTABLE")
+			}
+		})
+	}
+}
+
+func TestLogFollowStatusPollingRespectsContext(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var statusRequests atomic.Int32
 	client, cfg := logTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/job/app/7/api/json":
-			statusRequests++
-			w.Header().Set("Content-Type", "application/json")
-			if statusRequests == 1 {
-				_, _ = io.WriteString(w, `{"building":true,"result":null}`)
-				return
+			if statusRequests.Add(1) == 2 {
+				cancel()
 			}
-			_, _ = io.WriteString(w, `{"building":false,"result":"FAILURE"}`)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"building":true,"result":null}`)
 		case "/job/app/7/logText/progressiveText":
 			w.Header().Set("X-More-Data", "false")
 			_, _ = io.WriteString(w, "done\n")
@@ -47,12 +126,13 @@ func TestLogFollowWaitsForFinalResult(t *testing.T) {
 	cmd := NewCmdLog(f)
 	cmd.SetOut(&out)
 	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"app", "7", "--follow", "--interval", "1ms"})
+	cmd.SilenceUsage = true
+	cmd.SetArgs([]string{"app", "7", "--follow", "--interval", "1h"})
 
-	err := cmd.Execute()
-	require.NoError(t, err, "log --follow must succeed on a FAILURE result; only run --follow/view/watch map results to exit codes")
-	require.Equal(t, 2, statusRequests, "log --follow must poll the build again after the progressive stream ends")
-	require.Contains(t, out.String(), "Run status: FAILURE", "log --follow must print the freshly fetched final result")
+	require.ErrorIs(t, cmd.ExecuteContext(ctx), context.Canceled)
+	require.EqualValues(t, 2, statusRequests.Load(), "cancel during the first post-stream status poll")
+	require.Contains(t, out.String(), "done\n")
+	require.NotContains(t, out.String(), "Run status:")
 }
 
 func TestLogFollowStreamsLargeCompletedResponse(t *testing.T) {

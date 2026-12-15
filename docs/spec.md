@@ -344,7 +344,7 @@ lookup failures are errors rather than silently selecting a library checkout.
 - `jk log --follow` streams live output, reusing the progressive text endpoint with a default 1s polling interval (`--interval` override).
 - Honor `X-Text-Size` to maintain offsets. Follow mode resets to `0` on 416 (Jenkins rotated logs); snapshots restart only before emitting any bytes, otherwise mark the snapshot truncated to avoid duplicate content.
 - `--plain` disables headings and truncation notices for scripts. (`--since` remains a backlog item captured in §19).
-- During follow mode, emit a short status footer with the final build result to match `gh` UX expectations.
+- If the progressive log ends early, `--follow` polls the build until it finishes. The status footer reports the final result, or `UNKNOWN` when Jenkins supplies none; `--plain` omits the footer. A failed build does not make a successful `jk log` command fail.
 
 ### 9.10 Capability detection cache
 - On first use, probe `/jk/api/status`, `/sse-gateway/stats`, and `/prometheus` once; cache capability flags in memory for 60 seconds.
