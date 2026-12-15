@@ -6,6 +6,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -98,6 +100,19 @@ func WithSkipCapabilityProbe() ClientOption {
 	}
 }
 
+// Resty combines request and client retry conditions with OR. Keep mutations
+// single-shot and retry only transport failures, never a completed HTTP response.
+func retryRead(resp *resty.Response, err error) bool {
+	if err == nil || resp == nil || needsCrumb(resp.Request.Method) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var networkErr net.Error
+	if errors.As(err, &networkErr) {
+		return !networkErr.Timeout()
+	}
+	return errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 // NewClient constructs a Jenkins client for the supplied context.
 func NewClient(ctx context.Context, cfg *config.Config, contextName string, opts ...ClientOption) (*Client, error) {
 	if cfg == nil {
@@ -125,6 +140,14 @@ func NewClient(ctx context.Context, cfg *config.Config, contextName string, opts
 		return nil, fmt.Errorf("invalid Jenkins URL for context %s: %w", contextName, err)
 	}
 
+	timeout := 30 * time.Second
+	if value := strings.TrimSpace(os.Getenv("JK_TIMEOUT")); value != "" {
+		timeout, err = time.ParseDuration(value)
+		if err != nil || timeout <= 0 {
+			return nil, errors.New("JK_TIMEOUT must be a positive duration (for example, 45s or 2m)")
+		}
+	}
+
 	// configureCommon applies the settings both clients share. The timeout is
 	// not one of them: it lives on the *http.Client, which must not be shared.
 	configureCommon := func(c *resty.Client) {
@@ -133,6 +156,7 @@ func NewClient(ctx context.Context, cfg *config.Config, contextName string, opts
 		c.SetHeader(headerJKFeatures, defaultFeatures)
 		c.SetHeader("User-Agent", fmt.Sprintf("%s/%s", defaultUserAgent, build.Version))
 		c.SetRetryCount(2)
+		c.AddRetryCondition(retryRead)
 		c.SetRetryWaitTime(500 * time.Millisecond)
 		c.SetRetryMaxWaitTime(3 * time.Second)
 		c.SetBasicAuth(ctxDef.Username, token)
@@ -141,7 +165,7 @@ func NewClient(ctx context.Context, cfg *config.Config, contextName string, opts
 
 	restyClient := resty.New()
 	configureCommon(restyClient)
-	restyClient.SetTimeout(30 * time.Second)
+	restyClient.SetTimeout(timeout)
 
 	if ctxDef.Proxy != "" {
 		restyClient.SetProxy(ctxDef.Proxy)
@@ -351,7 +375,6 @@ func (c *Client) execute(req *resty.Request, method, path string, allowRetry boo
 	if needsCrumb(method) {
 		// A lost reply may follow an accepted mutation. Only the explicit
 		// authentication/crumb refresh below may repeat this request.
-		req.AddRetryCondition(func(*resty.Response, error) bool { return false })
 		crumb, err := c.ensureCrumb(req.Context())
 		if err != nil {
 			return nil, err

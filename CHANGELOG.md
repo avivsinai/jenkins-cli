@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+- `jk job ls` requests only names and URLs by default. Use `--with-status` to restore the `color` field in JSON output.
+
+### Fixed
+- Stop retrying timed-out Jenkins requests. Set `JK_TIMEOUT` to change the default 30-second timeout for non-streaming requests.
 
 ## [0.0.50] - 2026-12-14
 ### Changed
