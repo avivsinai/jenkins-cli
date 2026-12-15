@@ -1,6 +1,8 @@
 package artifact
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -240,6 +242,18 @@ func fetchArtifacts(cmd *cobra.Command, f *cmdutil.Factory, jobPath, buildNumber
 	return resp.Artifacts, nil
 }
 
+// ErrSymlinkDestination is returned when the artifact destination is a symlink;
+// writing through it would clobber the link's target.
+var ErrSymlinkDestination = errors.New("refusing to write through a symlink")
+
+func randomSuffix() string {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		panic(fmt.Sprintf("generate artifact temp suffix: %v", err))
+	}
+	return hex.EncodeToString(buf[:])
+}
+
 func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 	defer func() {
 		if cerr := body.Close(); cerr != nil {
@@ -254,23 +268,29 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 
 	info, statErr := os.Lstat(destPath)
 	if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("artifact destination %q is a symlink", destPath)
+		return fmt.Errorf("artifact destination %q: %w", destPath, ErrSymlinkDestination)
 	}
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return fmt.Errorf("inspect artifact destination %q: %w", destPath, statErr)
 	}
-	mode := os.FileMode(0o666)
-	if statErr == nil {
-		mode = info.Mode().Perm()
-	} else {
-		mode &= ^currentUmask()
-	}
 
-	file, err := os.CreateTemp(filepath.Dir(destPath), ".jk-artifact-*")
-	if err != nil {
-		return fmt.Errorf("create artifact %q: %w", destPath, err)
+	tmpPath := filepath.Join(filepath.Dir(destPath), ".jk-artifact-"+randomSuffix())
+	var file *os.File
+	if statErr == nil {
+		// Existing destination: create the temp with 0o600 and chmod it to the
+		// destination's permissions before the rename.
+		file, err = os.OpenFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return fmt.Errorf("create artifact %q: %w", destPath, err)
+		}
+	} else {
+		// New destination: let the kernel apply the process umask at creation
+		// time, like os.Create did, instead of reading the umask ourselves.
+		file, err = os.OpenFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		if err != nil {
+			return fmt.Errorf("create artifact %q: %w", destPath, err)
+		}
 	}
-	tmpPath := file.Name()
 	closed := false
 	defer func() {
 		if !closed {
@@ -288,8 +308,10 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 	if _, err = io.Copy(file, body); err != nil {
 		return fmt.Errorf("write artifact %q: %w", destPath, err)
 	}
-	if err = file.Chmod(mode); err != nil {
-		return fmt.Errorf("set artifact permissions %q: %w", destPath, err)
+	if statErr == nil {
+		if err = file.Chmod(info.Mode().Perm()); err != nil {
+			return fmt.Errorf("set artifact permissions %q: %w", destPath, err)
+		}
 	}
 	if err = file.Close(); err != nil {
 		closed = true

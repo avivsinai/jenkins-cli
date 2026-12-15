@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
-- `jk artifact download` preserves an existing destination file when a download fails.
+- `jk artifact download` refuses a symlinked destination and preserves an existing destination file (and its permissions) when a download fails.
 
 ## [0.0.51] - 2026-12-15
 ### Changed
