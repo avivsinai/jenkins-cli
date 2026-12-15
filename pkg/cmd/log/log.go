@@ -99,10 +99,10 @@ func runLog(cmd *cobra.Command, f *cmdutil.Factory, opts *logOptions) error {
 	if err != nil {
 		return err
 	}
-	if num64 > int64(^uint(0)>>1) {
+	num := int(num64)
+	if int64(num) != num64 {
 		return errors.New("build number is too large")
 	}
-	num := int(num64)
 
 	encoded := jenkins.EncodeJobPath(opts.jobPath)
 	if encoded == "" {
