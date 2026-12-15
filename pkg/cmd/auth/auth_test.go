@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -234,6 +235,47 @@ func TestAuthLogoutResolvesContext(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAuthLoginFailedTokenWritePreservesPreviousState(t *testing.T) {
+	loginTestEnv(t)
+	oldToken := strings.Join([]string{"old", "fixture", "value"}, "-")
+	newToken := strings.Join([]string{"new", "fixture", "value"}, "-")
+	key := secret.TokenKey("ci")
+	store := openTestStore(t)
+	require.NoError(t, store.Set(key, oldToken))
+	cfg := &config.Config{}
+	cfg.SetContext("ci", &config.Context{URL: "https://old.example", Username: "old-user", AllowInsecureStore: true})
+	cfg.SetContext("other", &config.Context{URL: "https://other.example", AllowInsecureStore: true})
+	require.NoError(t, cfg.SetActive("other"))
+	require.NoError(t, cfg.Save())
+
+	// Reuse the real file backend, but make its token directory unusable.
+	// The token read above already succeeded before this storage failure.
+	blocker := filepath.Join(os.Getenv("KEYRING_FILE_DIR"), "not-a-dir")
+	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
+	require.NoError(t, os.Setenv("KEYRING_FILE_DIR", blocker))
+	t.Cleanup(func() {
+		_ = os.Setenv("KEYRING_FILE_DIR", filepath.Dir(blocker))
+	})
+
+	cmd, _, _ := newLoginCmd(t)
+	opts := &authLoginOptions{name: "ci", username: "new-user", token: newToken, setActive: true, allowInsecureStore: true, noVerify: true}
+	err := runAuthLogin(cmd, cfg, opts, "https://new.example")
+	require.Error(t, err, "the re-login must fail when its token cannot be written")
+
+	// Restore backend access to inspect the state a caller would load next.
+	require.NoError(t, os.Setenv("KEYRING_FILE_DIR", filepath.Dir(blocker)))
+	gotToken, tokenErr := openTestStore(t).Get(key)
+	require.NoError(t, tokenErr)
+	require.Equal(t, oldToken, gotToken, "a failed re-login must leave the old token intact")
+	loaded, loadErr := config.Load()
+	require.NoError(t, loadErr)
+	saved, ctxErr := loaded.Context("ci")
+	require.NoError(t, ctxErr)
+	require.Equal(t, "https://old.example", saved.URL, "a failed re-login must leave the persisted old endpoint intact")
+	require.Equal(t, "old-user", saved.Username)
+	require.Equal(t, "other", loaded.Active, "a failed re-login must leave the active selection intact")
 }
 
 func TestAuthLoginVerificationSuccess(t *testing.T) {
