@@ -139,9 +139,8 @@ func runAuthLogin(cmd *cobra.Command, cfg *config.Config, opts *authLoginOptions
 
 	key := secret.TokenKey(contextName)
 
-	// Snapshot the pre-login state so a failed verification can restore it:
-	// a login with bad credentials must not replace a working context, token,
-	// or active-context selection.
+	// Snapshot the pre-login state so a failed token write or verification can
+	// restore a working context, token, and active-context selection.
 	var prevCtx *config.Context
 	if existing, ctxErr := cfg.Context(contextName); ctxErr == nil && existing != nil {
 		snapshot := *existing
@@ -168,28 +167,34 @@ func runAuthLogin(cmd *cobra.Command, cfg *config.Config, opts *authLoginOptions
 
 	if opts.setActive {
 		if err := cfg.SetActive(contextName); err != nil {
+			restoreLoginConfig(cfg, contextName, prevCtx, prevActive)
 			return fmt.Errorf("set active context: %w", err)
 		}
 	}
 
-	if err := cfg.Save(); err != nil {
-		return fmt.Errorf("save config: %w", err)
-	}
-
 	// On darwin, an existing Keychain item's ACL is preserved by the update
-	// path in 99designs/keyring (kcItem.SetAccess(nil) in updateItem). That
-	// means a stale ACL entry from a previous jk binary with a different
-	// Designated Requirement — typically after a Homebrew upgrade — keeps
-	// prompting forever. Delete first so Set() takes the create path with the
-	// current binary's DR as the trusted app.
-	if runtime.GOOS == "darwin" {
+	// path in 99designs/keyring (kcItem.SetAccess(nil) in updateItem). Delete
+	// and recreate the item so a Homebrew upgrade with a different Designated
+	// Requirement does not keep prompting forever. On Linux and Windows,
+	// Set updates the item in place and avoids a credential-loss window.
+	refreshKeychain := runtime.GOOS == "darwin"
+	if refreshKeychain {
 		if err := store.Delete(key); err != nil {
+			restoreLoginConfig(cfg, contextName, prevCtx, prevActive)
 			return fmt.Errorf("refresh token entry: %w", err)
 		}
 	}
-
 	if err := store.Set(key, token); err != nil {
+		restoreLoginConfig(cfg, contextName, prevCtx, prevActive)
+		restoreLoginToken(store, key, prevToken, hadToken, refreshKeychain)
 		return fmt.Errorf("store token: %w", err)
+	}
+
+	// Commit the configuration only after the token is stored. A failed
+	// re-login must leave both the previous credentials and context usable.
+	if err := cfg.Save(); err != nil {
+		rollbackLogin(cfg, store, contextName, key, prevCtx, prevActive, prevToken, hadToken)
+		return fmt.Errorf("save config: %w", err)
 	}
 
 	if opts.noVerify {
@@ -267,6 +272,11 @@ func hasFrontDoor(cfg *config.Config, contextName string) bool {
 // selection after a definite verification failure. Best effort: rollback
 // errors are not surfaced over the primary verification error.
 func rollbackLogin(cfg *config.Config, store *secret.Store, contextName, key string, prevCtx *config.Context, prevActive string, prevToken string, hadToken bool) {
+	restoreLoginConfig(cfg, contextName, prevCtx, prevActive)
+	restoreLoginToken(store, key, prevToken, hadToken, true)
+}
+
+func restoreLoginConfig(cfg *config.Config, contextName string, prevCtx *config.Context, prevActive string) {
 	if prevCtx != nil {
 		cfg.SetContext(contextName, prevCtx)
 	} else {
@@ -274,8 +284,13 @@ func rollbackLogin(cfg *config.Config, store *secret.Store, contextName, key str
 	}
 	_ = cfg.SetActive(prevActive)
 	_ = cfg.Save()
+}
 
+func restoreLoginToken(store *secret.Store, key, prevToken string, hadToken, refreshKeychain bool) {
 	if hadToken {
+		if refreshKeychain {
+			_ = store.Delete(key)
+		}
 		_ = store.Set(key, prevToken)
 	} else {
 		_ = store.Delete(key)
