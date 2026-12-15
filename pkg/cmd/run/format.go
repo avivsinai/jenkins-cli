@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -386,20 +387,29 @@ func buildRunDetailOutput(jobPath string, detail runDetail, testReport *shared.T
 	return output
 }
 
-func collectRerunParameters(detail runDetail) map[string]string {
+func collectRerunParameters(detail runDetail) (url.Values, error) {
 	params := extractParameters(detail)
-	if len(params) == 0 {
-		return map[string]string{}
-	}
-
-	out := make(map[string]string, len(params))
+	out := make(url.Values, len(params))
 	for _, param := range params {
 		if param.Value == nil {
 			continue
 		}
-		out[param.Name] = fmt.Sprint(param.Value)
+		switch value := param.Value.(type) {
+		case []any:
+			for _, item := range value {
+				out.Add(param.Name, fmt.Sprint(item))
+			}
+		case []string:
+			for _, item := range value {
+				out.Add(param.Name, item)
+			}
+		case map[string]any:
+			return nil, fmt.Errorf("rerun parameter %q has unsupported object value", param.Name)
+		default:
+			out.Set(param.Name, fmt.Sprint(value))
+		}
 	}
-	return out
+	return out, nil
 }
 
 func extractParameters(detail runDetail) []runParameter {
@@ -467,6 +477,14 @@ func normalizeParameterValue(value any) any {
 		if v == math.Trunc(v) {
 			return int64(v)
 		}
+		return v
+	case []any:
+		values := make([]any, len(v))
+		for i, item := range v {
+			values[i] = normalizeParameterValue(item)
+		}
+		return values
+	case []string:
 		return v
 	default:
 		return fmt.Sprint(value)
