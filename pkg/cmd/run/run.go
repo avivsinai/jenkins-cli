@@ -1225,9 +1225,10 @@ func newRunViewCmd(f *cmdutil.Factory) *cobra.Command {
 	var summaryOnly bool
 
 	cmd := &cobra.Command{
-		Use:   "view <jobPath> <buildNumber>",
+		Use:   "view <jobPath> [buildNumber]",
 		Short: "View run details",
-		Args:  cobra.ExactArgs(2),
+		Long:  "View run details. When buildNumber is omitted, the job's lastBuild is used.",
+		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Validate mutual exclusivity
 			if resultOnly && (shared.WantsJSON(cmd) || shared.WantsYAML(cmd)) {
@@ -1243,9 +1244,13 @@ func newRunViewCmd(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			num, err := strconv.ParseInt(args[1], 10, 64)
+			var buildArg string
+			if len(args) > 1 {
+				buildArg = args[1]
+			}
+			num, err := shared.ResolveBuildNumber(cmd.Context(), client, args[0], buildArg)
 			if err != nil {
-				return fmt.Errorf("invalid build number: %w", err)
+				return err
 			}
 
 			detail, err := fetchRunDetail(client, args[0], num)

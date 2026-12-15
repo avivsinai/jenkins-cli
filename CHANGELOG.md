@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `jk log --tail/--grep`: human output now shows `[showing last N of M lines]` when the tail hides earlier lines, and JSON/YAML output gains `totalLines` with the number of matching lines.
 
+### Added
+- `jk run view <jobPath>` and `jk log <jobPath>` accept an omitted build number and resolve the job's `lastBuild` with one API call; jobs without builds fail with a clear error.
+
 ## [0.0.50] - 2026-12-14
 ### Changed
 - Publish skills with a pinned version of Skild and locked dependencies.
