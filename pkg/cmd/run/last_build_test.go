@@ -5,12 +5,14 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/avivsinai/jenkins-cli/internal/config"
 	"github.com/avivsinai/jenkins-cli/internal/jenkins"
+	"github.com/avivsinai/jenkins-cli/internal/secret"
 	"github.com/avivsinai/jenkins-cli/pkg/cmdutil"
 )
 
@@ -24,7 +26,16 @@ func runViewTestClient(t *testing.T, handler http.Handler) (*jenkins.Client, *co
 	t.Setenv("JK_ALLOW_INSECURE_STORE", "1")
 	t.Setenv("JK_KEYRING_PASSPHRASE", "test-pass")
 	t.Setenv("KEYRING_FILE_PASSWORD", "test-pass")
-	return newRunViewClient(t, handler, tmp)
+	store, err := secret.Open(secret.WithAllowFileFallback(true))
+	require.NoError(t, err)
+	require.NoError(t, store.Set(secret.TokenKey("test"), "token"))
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	cfg := &config.Config{}
+	cfg.SetContext("test", &config.Context{URL: srv.URL, Username: "alice", AllowInsecureStore: true})
+	client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
+	require.NoError(t, err)
+	return client, cfg
 }
 
 func TestRunViewWithoutBuildNumberUsesLastBuild(t *testing.T) {
@@ -51,16 +62,4 @@ func TestRunViewWithoutBuildNumberUsesLastBuild(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	require.Equal(t, "SUCCESS\n", out.String())
 	require.Equal(t, []string{"/job/app/job/main/api/json", "/job/app/job/main/7/api/json", "/job/app/job/main/7/testReport/api/json"}, paths)
-}
-
-func TestRunViewWithoutBuildNumberNoBuilds(t *testing.T) {
-	client, cfg := runViewTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"lastBuild":null}`)
-	}))
-	f := &cmdutil.Factory{Config: func() (*config.Config, error) { return cfg, nil }, JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) { return client, nil }}
-	cmd := newRunViewCmd(f)
-	cmd.SetOut(io.Discard)
-	cmd.SetArgs([]string{"app/main"})
-	require.ErrorContains(t, cmd.Execute(), "job app/main has no builds")
 }

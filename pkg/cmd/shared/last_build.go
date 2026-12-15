@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -10,7 +11,7 @@ import (
 
 // ResolveBuildNumber returns the explicit build number, or the job's lastBuild
 // when number is empty. A job without builds is a clear error, not a 404.
-func ResolveBuildNumber(client *jenkins.Client, jobPath, number string) (int64, error) {
+func ResolveBuildNumber(ctx context.Context, client *jenkins.Client, jobPath, number string) (int64, error) {
 	if number != "" {
 		n, err := strconv.ParseInt(number, 10, 64)
 		if err != nil {
@@ -26,7 +27,7 @@ func ResolveBuildNumber(client *jenkins.Client, jobPath, number string) (int64, 
 			Number int64 `json:"number"`
 		} `json:"lastBuild"`
 	}
-	req := client.NewRequest().SetQueryParam("tree", "lastBuild[number]")
+	req := client.NewRequest().SetContext(ctx).SetQueryParam("tree", "lastBuild[number]")
 	path := fmt.Sprintf("/%s/api/json", jenkins.EncodeJobPath(jobPath))
 	resp, err := client.DoRaw(req, http.MethodGet, path, &job)
 	if err != nil {

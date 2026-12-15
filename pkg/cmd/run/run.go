@@ -1248,7 +1248,7 @@ func newRunViewCmd(f *cmdutil.Factory) *cobra.Command {
 			if len(args) > 1 {
 				buildArg = args[1]
 			}
-			num, err := shared.ResolveBuildNumber(client, args[0], buildArg)
+			num, err := shared.ResolveBuildNumber(cmd.Context(), client, args[0], buildArg)
 			if err != nil {
 				return err
 			}

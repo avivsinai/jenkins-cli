@@ -94,7 +94,7 @@ func runLog(cmd *cobra.Command, f *cmdutil.Factory, opts *logOptions) error {
 		return err
 	}
 
-	num64, err := shared.ResolveBuildNumber(client, opts.jobPath, opts.buildString)
+	num64, err := shared.ResolveBuildNumber(cmd.Context(), client, opts.jobPath, opts.buildString)
 	if err != nil {
 		return err
 	}
