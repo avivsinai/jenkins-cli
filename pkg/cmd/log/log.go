@@ -128,6 +128,13 @@ func runLog(cmd *cobra.Command, f *cmdutil.Factory, opts *logOptions) error {
 		return errors.New("--tail/--grep require a completed build; use --follow for running builds")
 	}
 
+	if opts.follow {
+		if shared.WantsJSON(cmd) || shared.WantsYAML(cmd) {
+			return errors.New("--json/--yaml not supported with --follow")
+		}
+		return streamLogFollow(cmd, client, opts, num, path, detail)
+	}
+
 	status := statusFromFlags(detail.Building)
 	result := strings.ToUpper(strings.TrimSpace(detail.Result))
 	if status == "completed" && result == "" {
@@ -138,19 +145,12 @@ func runLog(cmd *cobra.Command, f *cmdutil.Factory, opts *logOptions) error {
 		return renderStepLog(cmd, client, opts, int64(num), detail, status, result)
 	}
 
-	if opts.follow {
-		if shared.WantsJSON(cmd) || shared.WantsYAML(cmd) {
-			return errors.New("--json/--yaml not supported with --follow")
-		}
-		return streamLogFollow(cmd, client, opts, num, detail, status, result)
-	}
-
 	return renderLogSnapshot(cmd, client, opts, num, detail, status, result)
 }
 
-func streamLogFollow(cmd *cobra.Command, client *jenkins.Client, opts *logOptions, buildNumber int, detail *runDetail, status, result string) error {
-	if !opts.plain && !shared.WantsJSON(cmd) && !shared.WantsYAML(cmd) {
-		printLogHeading(cmd.OutOrStdout(), opts.jobPath, int64(buildNumber), detail, status, result)
+func streamLogFollow(cmd *cobra.Command, client *jenkins.Client, opts *logOptions, buildNumber int, statusPath string, detail *runDetail) error {
+	if !opts.plain {
+		printLogHeading(cmd.OutOrStdout(), opts.jobPath, int64(buildNumber), detail, statusFromFlags(detail.Building), strings.TrimSpace(detail.Result))
 		_, _ = fmt.Fprintln(cmd.OutOrStdout())
 	}
 
@@ -163,10 +163,38 @@ func streamLogFollow(cmd *cobra.Command, client *jenkins.Client, opts *logOption
 		return err
 	}
 
+	// Jenkins can exhaust the progressive log before the build has finished.
+	// Decode each response from scratch: an absent or null result must not
+	// keep a stale result from an earlier poll.
+	for detail.Building {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var latest runDetail
+		if _, err := client.Do(client.NewRequest().SetContext(ctx), http.MethodGet, statusPath, &latest); err != nil {
+			return err
+		}
+		detail = &latest
+		if detail.Building {
+			timer := time.NewTimer(opts.interval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	if !opts.plain {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout())
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Run status: %s", strings.ToUpper(result))
-		_, _ = fmt.Fprintln(cmd.OutOrStdout())
+		result := strings.ToUpper(strings.TrimSpace(detail.Result))
+		if result == "" {
+			result = "UNKNOWN"
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\nRun status: %s\n", result)
 	}
 	return nil
 }

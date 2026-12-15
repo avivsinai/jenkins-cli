@@ -131,7 +131,7 @@ jk job scan platform/services/auth-relay
 jk run ls team/app/pipeline --filter result=SUCCESS --since 7d --limit 5 --json --with-meta
 jk run ls team/app/pipeline --include-queued   # include queued builds (shown as qN)
 jk run params team/app/pipeline                    # inspect inferred parameter metadata
-jk log team/app/pipeline 128 --follow              # stream logs until completion
+jk log team/app/pipeline 128 --follow              # stream logs, then wait for the final build result
 jk log team/app/pipeline 128 --tail 40 --plain      # last 40 lines of a completed console
 jk log team/app/pipeline 128 --grep '(?i)error|fail' --tail 20 --json # last 20 matching lines
 jk artifact download team/app/pipeline 128 -p "**/*.xml" -o out/
