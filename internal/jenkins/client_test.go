@@ -172,6 +172,7 @@ func TestDoRawPreservesNonSuccessResponseForStatusCallers(t *testing.T) {
 // Regression: resty's Clone shares the *http.Client, so zeroing the stream
 // client's timeout used to remove the main client's 30s timeout as well.
 func TestNewClientStreamTimeoutDoesNotAffectMainClient(t *testing.T) {
+	t.Setenv("JK_TIMEOUT", "")
 	t.Setenv("JK_ALLOW_INSECURE_STORE", "1")
 	t.Setenv("JK_KEYRING_PASSPHRASE", "test")
 	t.Setenv("KEYRING_FILE_DIR", t.TempDir())
