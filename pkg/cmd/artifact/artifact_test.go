@@ -33,6 +33,9 @@ func (t *trackingCloser) Close() error {
 }
 
 func TestSaveArtifactCopyErrorPreservesExistingFile(t *testing.T) {
+	if !artifactCanVerifyReplacementAccess {
+		t.Skip("this build refuses existing destinations whose access it cannot verify")
+	}
 	dest := filepath.Join(t.TempDir(), "report.txt")
 	require.NoError(t, os.WriteFile(dest, []byte("valuable original\n"), 0o600))
 	copyErr := errors.New("connection reset")
@@ -58,11 +61,16 @@ func TestSaveArtifactCloseErrorLeavesDestinationUntouched(t *testing.T) {
 			dir := t.TempDir()
 			dest := filepath.Join(dir, "report.txt")
 			if name == "existing" {
+				if !artifactCanVerifyReplacementAccess {
+					t.Skip("this build refuses existing destinations before the transfer")
+				}
 				require.NoError(t, os.WriteFile(dest, []byte("original\n"), 0o600))
 			}
-			body := &trackingCloser{Reader: strings.NewReader("complete replacement\n"), closeErr: closeErr}
+			payload := strings.NewReader("complete replacement\n")
+			body := &trackingCloser{Reader: payload, closeErr: closeErr}
 
 			require.ErrorIs(t, saveArtifact(dest, body), closeErr)
+			require.Zero(t, payload.Len(), "transfer must complete before the failing close")
 			require.Equal(t, 1, body.closeCalls)
 
 			entries, err := os.ReadDir(dir)
@@ -77,6 +85,49 @@ func TestSaveArtifactCloseErrorLeavesDestinationUntouched(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSaveArtifactRejectsReadOnlyDestination(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "report.txt")
+	require.NoError(t, os.WriteFile(dest, []byte("original"), 0o600))
+	require.NoError(t, os.Chmod(dest, 0o400))
+	t.Cleanup(func() { _ = os.Chmod(dest, 0o600) })
+	readErr := errors.New("read must not start")
+	body := &trackingCloser{Reader: &errorReader{err: readErr}}
+
+	err := saveArtifact(dest, body)
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.NotErrorIs(t, err, readErr)
+	require.Equal(t, 1, body.closeCalls)
+	contents, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	require.Equal(t, "original", string(contents))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+}
+
+func TestSaveArtifactRejectsHardLinkedDestination(t *testing.T) {
+	if !artifactCanVerifyReplacementAccess {
+		t.Skip("this build already refuses existing destinations")
+	}
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "report.txt")
+	require.NoError(t, os.WriteFile(dest, []byte("original"), 0o600))
+	if err := os.Link(dest, filepath.Join(dir, "other.txt")); err != nil {
+		t.Skipf("test filesystem does not support hard links: %v", err)
+	}
+	body := &trackingCloser{Reader: strings.NewReader("replacement")}
+
+	require.ErrorContains(t, saveArtifact(dest, body), "link")
+	require.Equal(t, 1, body.closeCalls)
+	contents, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	require.Equal(t, "original", string(contents))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
 }
 
 func TestSaveArtifactRejectsDirectoryDestination(t *testing.T) {

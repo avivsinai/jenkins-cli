@@ -7,7 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
-- `jk artifact download` preserves an existing file when a download fails, keeps its permissions on replacement, and refuses non-regular destinations such as symlinks.
+- `jk artifact download` stages downloads before replacing existing files and refuses replacements when write access or equivalent file access controls cannot be verified.
+- `jk log --follow` waits for the build to finish and prints the final run status instead of exiting when the progressive log ends early.
 
 ## [0.0.52] - 2026-12-15
 ### Fixed

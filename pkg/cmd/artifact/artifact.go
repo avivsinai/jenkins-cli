@@ -280,23 +280,25 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 	if statErr == nil && !info.Mode().IsRegular() {
 		return fmt.Errorf("artifact destination %q is not a regular file", destPath)
 	}
+	if info != nil {
+		if info.Mode().Perm()&0o222 == 0 {
+			return artifactReplacementError(destPath, os.ErrPermission)
+		}
+		if info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+			return artifactReplacementError(destPath, errors.New("destination has special mode bits"))
+		}
+	}
 
 	tmpPath := filepath.Join(filepath.Dir(destPath), ".jk-artifact-"+randomSuffix())
-	var file *os.File
-	if statErr == nil {
-		// Existing destination: create the temp with 0o600 and chmod it to the
-		// destination's permissions before the rename.
-		file, err = os.OpenFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return fmt.Errorf("create artifact %q: %w", destPath, err)
-		}
-	} else {
-		// New destination: let the kernel apply the process umask at creation
-		// time, like os.Create did, instead of reading the umask ourselves.
-		file, err = os.OpenFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
-		if err != nil {
-			return fmt.Errorf("create artifact %q: %w", destPath, err)
-		}
+	// New files use the process umask as os.Create did; keep replacement
+	// temporaries private on POSIX until the transfer has finished.
+	mode := os.FileMode(0o666)
+	if info != nil {
+		mode = 0o600
+	}
+	file, err := os.OpenFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return fmt.Errorf("create artifact %q: %w", destPath, err)
 	}
 	closed := false
 	defer func() {
@@ -312,6 +314,11 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 		}
 	}()
 
+	if info != nil {
+		if err := verifyArtifactReplacement(destPath, info, file); err != nil {
+			return artifactReplacementError(destPath, err)
+		}
+	}
 	if _, err = io.Copy(file, body); err != nil {
 		return fmt.Errorf("write artifact %q: %w", destPath, err)
 	}
@@ -320,10 +327,25 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 	if err = closeBody(); err != nil {
 		return err
 	}
-	if statErr == nil {
-		if err = file.Chmod(info.Mode().Perm()); err != nil {
-			return fmt.Errorf("set artifact permissions %q: %w", destPath, err)
+	if info != nil {
+		if err := file.Chmod(info.Mode().Perm()); err != nil {
+			return artifactReplacementError(destPath, err)
 		}
+		staged, err := file.Stat()
+		if err != nil {
+			return artifactReplacementError(destPath, err)
+		}
+		if staged.Mode().Perm() != info.Mode().Perm() {
+			return artifactReplacementError(destPath, errors.New("replacement mode does not match destination"))
+		}
+		if err := verifyArtifactReplacement(destPath, info, file); err != nil {
+			return artifactReplacementError(destPath, err)
+		}
+	} else if _, err := os.Lstat(destPath); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			err = errors.New("destination appeared during download")
+		}
+		return artifactReplacementError(destPath, err)
 	}
 	closeErr := file.Close()
 	closed = true
@@ -335,4 +357,34 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 	}
 
 	return nil
+}
+
+func artifactReplacementError(destPath string, err error) error {
+	return fmt.Errorf("cannot safely replace artifact %q: %w; use --output with a new directory", destPath, err)
+}
+
+func verifyArtifactReplacement(path string, expected os.FileInfo, staged *os.File) (err error) {
+	current, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(expected, current) || current.Mode() != expected.Mode() {
+		return errors.New("destination changed during download")
+	}
+	// A rename alone only checks access to the containing directory. Require
+	// the same file write access as the former in-place download, without
+	// truncating or otherwise changing the destination.
+	original, err := openArtifactForWrite(path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, original.Close()) }()
+	opened, err := original.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(expected, opened) || opened.Mode() != expected.Mode() {
+		return errors.New("destination changed during download")
+	}
+	return verifyArtifactAccess(original, staged)
 }

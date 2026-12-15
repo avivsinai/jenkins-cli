@@ -344,7 +344,7 @@ lookup failures are errors rather than silently selecting a library checkout.
 - `jk log --follow` streams live output, reusing the progressive text endpoint with a default 1s polling interval (`--interval` override).
 - Honor `X-Text-Size` to maintain offsets. Follow mode resets to `0` on 416 (Jenkins rotated logs); snapshots restart only before emitting any bytes, otherwise mark the snapshot truncated to avoid duplicate content.
 - `--plain` disables headings and truncation notices for scripts. (`--since` remains a backlog item captured in §19).
-- During follow mode, emit a short status footer with the final build result to match `gh` UX expectations.
+- If the progressive log ends early, `--follow` polls the build until it finishes. The status footer reports the final result, or `UNKNOWN` when Jenkins supplies none; `--plain` omits the footer. A failed build does not make a successful `jk log` command fail.
 
 ### 9.10 Capability detection cache
 - On first use, probe `/jk/api/status`, `/sse-gateway/stats`, and `/prometheus` once; cache capability flags in memory for 60 seconds.
@@ -356,7 +356,7 @@ lookup failures are errors rather than silently selecting a library checkout.
 - `jk artifact download` accepts `--pattern` globs (default `**/*`) using case-sensitive matching consistent with Go filepath globbing.
 - Duplicate artifact names across directories are all downloaded unless `--unique` is set (warn otherwise).
 - Preserve artifact-relative directory structure under the output directory unless `--flat` is supplied.
-- A failed download leaves the previous destination for that artifact untouched. Successful replacements retain its permissions; symlinks and other non-regular destinations are refused.
+- Copy or response-close errors leave the destination for that artifact untouched. Replacements use a new file; they preserve ordinary mode bits and require verifiable equivalent access controls. Read-only files, symlinks, non-regular files, linked files, and files with unsupported access metadata are refused. Linux requires a supported filesystem and no extended attributes (including POSIX ACLs or SELinux labels); macOS requires a cgo build, a local filesystem and no ACLs or extended attributes. Use `--output` with a new directory in those cases. This is not an inode or metadata backup, nor a guarantee of atomic replacement on non-Unix platforms.
 - Exit with code 3 when no artifacts match filters and `--allow-empty` is not set.
 
 ### 9.12 Error messaging standard

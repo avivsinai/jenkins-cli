@@ -28,6 +28,9 @@ func TestSaveArtifactNewFileRespectsUmask(t *testing.T) {
 }
 
 func TestSaveArtifactExistingFileKeepsPermissions(t *testing.T) {
+	if !artifactCanVerifyReplacementAccess {
+		t.Skip("this build refuses existing destinations whose access it cannot verify")
+	}
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "exists.txt")
 	require.NoError(t, os.WriteFile(dest, []byte("original\n"), 0o600))
