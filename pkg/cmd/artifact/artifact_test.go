@@ -1,7 +1,9 @@
 package artifact
 
 import (
+	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,6 +30,25 @@ func (t *trackingCloser) Close() error {
 	t.closed = true
 	return nil
 }
+
+func TestSaveArtifactCopyErrorPreservesExistingFile(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "report.txt")
+	require.NoError(t, os.WriteFile(dest, []byte("valuable original\n"), 0o600))
+	body := &trackingCloser{Reader: io.MultiReader(
+		strings.NewReader("partial"),
+		&errorReader{err: errors.New("connection reset")},
+	)}
+
+	err := saveArtifact(dest, body)
+	require.Error(t, err)
+	contents, readErr := os.ReadFile(dest)
+	require.NoError(t, readErr)
+	require.Equal(t, "valuable original\n", string(contents), "failed download must preserve the existing destination")
+}
+
+type errorReader struct{ err error }
+
+func (r *errorReader) Read([]byte) (int, error) { return 0, r.err }
 
 func TestSanitizeArtifactPath_DisallowsTraversal(t *testing.T) {
 	outputDir := t.TempDir()

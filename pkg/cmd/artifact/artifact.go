@@ -250,30 +250,45 @@ func saveArtifact(destPath string, body io.ReadCloser) (err error) {
 				err = closeErr
 			}
 		}
-		if err != nil {
-			if removeErr := os.Remove(destPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-				err = errors.Join(err, fmt.Errorf("remove artifact %q: %w", destPath, removeErr))
-			}
-		}
 	}()
 
-	file, err := os.Create(destPath)
+	info, statErr := os.Lstat(destPath)
+	if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("artifact destination %q is a symlink", destPath)
+	}
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("inspect artifact destination %q: %w", destPath, statErr)
+	}
+
+	file, err := os.CreateTemp(filepath.Dir(destPath), ".jk-artifact-*")
 	if err != nil {
 		return fmt.Errorf("create artifact %q: %w", destPath, err)
 	}
+	tmpPath := file.Name()
+	closed := false
 	defer func() {
-		if cerr := file.Close(); cerr != nil {
-			closeErr := fmt.Errorf("close file %q: %w", destPath, cerr)
-			if err != nil {
-				err = errors.Join(err, closeErr)
-			} else {
-				err = closeErr
+		if !closed {
+			if cerr := file.Close(); cerr != nil {
+				err = errors.Join(err, fmt.Errorf("close file %q: %w", tmpPath, cerr))
+			}
+		}
+		if err != nil {
+			if removeErr := os.Remove(tmpPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				err = errors.Join(err, fmt.Errorf("remove temporary artifact %q: %w", tmpPath, removeErr))
 			}
 		}
 	}()
 
 	if _, err = io.Copy(file, body); err != nil {
 		return fmt.Errorf("write artifact %q: %w", destPath, err)
+	}
+	if err = file.Close(); err != nil {
+		closed = true
+		return fmt.Errorf("close file %q: %w", tmpPath, err)
+	}
+	closed = true
+	if err = os.Rename(tmpPath, destPath); err != nil {
+		return fmt.Errorf("replace artifact %q: %w", destPath, err)
 	}
 
 	return nil
