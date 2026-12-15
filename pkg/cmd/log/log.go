@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -99,10 +100,11 @@ func runLog(cmd *cobra.Command, f *cmdutil.Factory, opts *logOptions) error {
 	if err != nil {
 		return err
 	}
-	num := int(num64)
-	if int64(num) != num64 {
+	// Bound before narrowing: build numbers fit int32 on every platform.
+	if num64 > math.MaxInt32 {
 		return errors.New("build number is too large")
 	}
+	num := int(num64)
 
 	encoded := jenkins.EncodeJobPath(opts.jobPath)
 	if encoded == "" {
