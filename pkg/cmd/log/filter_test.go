@@ -46,7 +46,7 @@ func TestSelectLogLines(t *testing.T) {
 			if tt.pattern != "" {
 				opts.grep = regexp.MustCompile(tt.pattern)
 			}
-			got, truncated, err := selectLogLines(context.Background(), strings.NewReader(tt.input), opts)
+			got, truncated, _, err := selectLogLines(context.Background(), strings.NewReader(tt.input), opts)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, string(got))
 			require.Equal(t, tt.truncated, truncated)
@@ -57,7 +57,7 @@ func TestSelectLogLines(t *testing.T) {
 func TestFilteredLogScansBeyondSnapshotBudget(t *testing.T) {
 	// Much larger than the snapshot budget, including a match at the real end.
 	input := strings.Repeat("prefix content\n", 300000) + "failure at the real end\n"
-	got, truncated, err := selectLogLines(context.Background(), strings.NewReader(input), &logOptions{tailLines: 1, grep: regexp.MustCompile("failure")})
+	got, truncated, _, err := selectLogLines(context.Background(), strings.NewReader(input), &logOptions{tailLines: 1, grep: regexp.MustCompile("failure")})
 	require.NoError(t, err)
 	require.False(t, truncated)
 	require.Equal(t, "failure at the real end\n", string(got))
@@ -68,18 +68,18 @@ func TestFilteredLogRejectsOversizedLines(t *testing.T) {
 		strings.Repeat("x", maxFilteredLineBytes+1),
 		strings.Repeat("x", maxFilteredLineBytes+1) + "\nend\n",
 	} {
-		_, _, err := selectLogLines(context.Background(), strings.NewReader(input), &logOptions{tailLines: 1})
+		_, _, _, err := selectLogLines(context.Background(), strings.NewReader(input), &logOptions{tailLines: 1})
 		require.ErrorContains(t, err, "maximum line")
 	}
 	// The documented maximum includes its line ending.
-	_, truncated, err := selectLogLines(context.Background(), strings.NewReader(strings.Repeat("x", maxFilteredLineBytes-1)+"\n"), &logOptions{tailLines: 1})
+	_, truncated, _, err := selectLogLines(context.Background(), strings.NewReader(strings.Repeat("x", maxFilteredLineBytes-1)+"\n"), &logOptions{tailLines: 1})
 	require.NoError(t, err)
 	require.False(t, truncated)
 }
 
 func TestFilteredLogRingMemoryDoesNotScaleWithRequestedLines(t *testing.T) {
 	opts := &logOptions{tailLines: int(^uint(0) >> 1), maxBytes: 8}
-	got, truncated, err := selectLogLines(context.Background(), strings.NewReader(strings.Repeat("a\n", 100000)), opts)
+	got, truncated, _, err := selectLogLines(context.Background(), strings.NewReader(strings.Repeat("a\n", 100000)), opts)
 	require.NoError(t, err)
 	require.True(t, truncated)
 	require.Len(t, got, 8)
@@ -89,9 +89,9 @@ func TestFilteredLogRingMemoryDoesNotScaleWithRequestedLines(t *testing.T) {
 func TestFilteredLogCancellationAndReadError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := selectLogLines(ctx, strings.NewReader("one\ntwo\n"), &logOptions{tailLines: 1})
+	_, _, _, err := selectLogLines(ctx, strings.NewReader("one\ntwo\n"), &logOptions{tailLines: 1})
 	require.ErrorIs(t, err, context.Canceled)
-	_, _, err = selectLogLines(context.Background(), errorReader{}, &logOptions{tailLines: 1})
+	_, _, _, err = selectLogLines(context.Background(), errorReader{}, &logOptions{tailLines: 1})
 	require.ErrorContains(t, err, "read failure")
 }
 
@@ -241,4 +241,114 @@ func TestSnapshotExactBudgetAndProgressiveOffsets(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLogTailFooterShowsMatchedVsShown(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/job/main/7/api/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"building":false,"result":"SUCCESS"}`)
+		case "/job/main/7/consoleText":
+			_, _ = io.WriteString(w, strings.Repeat("line\n", 1855))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	client, cfg := logTestClient(t, handler)
+	f := &cmdutil.Factory{Config: func() (*config.Config, error) { return cfg, nil }, JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) { return client, nil }}
+
+	cmd := NewCmdLog(f)
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetArgs([]string{"main", "7", "--tail", "20"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, stdout.String(), "[showing last 20 of 1855 lines; increase --tail or omit it for the full log]")
+
+	// --plain suppresses the footer.
+	plainCmd := NewCmdLog(f)
+	var plain bytes.Buffer
+	plainCmd.SetOut(&plain)
+	plainCmd.SetArgs([]string{"main", "7", "--tail", "20", "--plain"})
+	require.NoError(t, plainCmd.Execute())
+	require.NotContains(t, plain.String(), "showing last")
+
+	// grep-only (no --tail) with a byte-budget prefix: no footer even though
+	// matched > shown; the "(log truncated...)" note covers it.
+	var bigPaths int
+	bigClient, bigCfg := logTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/job/main/7/api/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"building":false,"result":"SUCCESS"}`)
+		case "/job/main/7/consoleText":
+			bigPaths++
+			_, _ = io.WriteString(w, strings.Repeat("matching line content\n", 200000))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	bigF := &cmdutil.Factory{Config: func() (*config.Config, error) { return bigCfg, nil }, JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) { return bigClient, nil }}
+	grepOnly := NewCmdLog(bigF)
+	var grepOnlyOut bytes.Buffer
+	grepOnly.SetOut(&grepOnlyOut)
+	grepOnly.SetArgs([]string{"main", "7", "--grep", "matching"})
+	require.NoError(t, grepOnly.Execute())
+	require.Contains(t, grepOnlyOut.String(), "log truncated")
+	require.NotContains(t, grepOnlyOut.String(), "showing last")
+
+	// --grep footer says "matching lines".
+	grepCmd := NewCmdLog(f)
+	var grepOut bytes.Buffer
+	grepCmd.SetOut(&grepOut)
+	grepCmd.SetArgs([]string{"main", "7", "--tail", "20", "--grep", "line"})
+	require.NoError(t, grepCmd.Execute())
+	require.Contains(t, grepOut.String(), "of 1855 matching lines")
+}
+
+func TestLogTailJSONReportsTotalLines(t *testing.T) {
+	client, cfg := logTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/job/main/7/api/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"building":false,"result":"SUCCESS"}`)
+		case "/job/main/7/consoleText":
+			_, _ = io.WriteString(w, strings.Repeat("line\n", 100))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	f := &cmdutil.Factory{Config: func() (*config.Config, error) { return cfg, nil }, JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) { return client, nil }}
+	cmd := NewCmdLog(f)
+	cmd.PersistentFlags().Bool("json", false, "JSON")
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetArgs([]string{"main", "7", "--tail", "5", "--json"})
+	require.NoError(t, cmd.Execute())
+	var output logOutput
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &output))
+	require.NotNil(t, output.TotalLines)
+	require.Equal(t, uint64(100), *output.TotalLines)
+	require.Equal(t, 5, strings.Count(output.Log, "line\n"))
+
+	// A filter run with zero matches still reports totalLines: 0.
+	zeroCmd := NewCmdLog(f)
+	zeroCmd.PersistentFlags().Bool("json", false, "JSON")
+	var zeroOut bytes.Buffer
+	zeroCmd.SetOut(&zeroOut)
+	zeroCmd.SetArgs([]string{"main", "7", "--grep", "nomatch", "--json"})
+	require.NoError(t, zeroCmd.Execute())
+	var zero logOutput
+	require.NoError(t, json.Unmarshal(zeroOut.Bytes(), &zero))
+	require.NotNil(t, zero.TotalLines)
+	require.Equal(t, uint64(0), *zero.TotalLines)
+	require.Contains(t, zeroOut.String(), `"totalLines":0`)
+
+	// A grep that matches every line: footer absent because matched == shown.
+	allCmd := NewCmdLog(f)
+	var allOut bytes.Buffer
+	allCmd.SetOut(&allOut)
+	allCmd.SetArgs([]string{"main", "7", "--grep", "line"})
+	require.NoError(t, allCmd.Execute())
+	require.NotContains(t, allOut.String(), "showing last")
 }

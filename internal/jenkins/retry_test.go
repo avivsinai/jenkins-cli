@@ -2,12 +2,14 @@ package jenkins
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/avivsinai/jenkins-cli/internal/config"
@@ -154,4 +156,29 @@ func TestCrumbRefreshDoesNotRetryTransportFailure(t *testing.T) {
 			})
 		}
 	}
+}
+
+type stalledTransport struct{ calls int }
+
+func (s *stalledTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.calls++
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+func TestClientTimeoutStopsAfterOneAttempt(t *testing.T) {
+	t.Setenv("JK_TIMEOUT", "75ms")
+	client := retryTestClient(t, "https://jenkins.invalid")
+	transport := &stalledTransport{}
+	client.resty.SetTransport(transport)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		_, err := client.Do(client.NewRequest(), http.MethodGet, "/api/json", nil)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected deadline exceeded, got %v", err)
+		}
+		if transport.calls != 1 || time.Since(start) != 75*time.Millisecond {
+			t.Fatalf("sent %d requests in %v, want one in 75ms", transport.calls, time.Since(start))
+		}
+	})
 }

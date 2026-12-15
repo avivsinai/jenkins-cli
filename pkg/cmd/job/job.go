@@ -18,7 +18,7 @@ type jobListResponse struct {
 type jobSummary struct {
 	Name  string `json:"name"`
 	URL   string `json:"url"`
-	Color string `json:"color"`
+	Color string `json:"color,omitempty"`
 }
 
 func NewCmdJob(f *cmdutil.Factory) *cobra.Command {
@@ -41,11 +41,14 @@ func NewCmdJob(f *cmdutil.Factory) *cobra.Command {
 
 func newJobListCmd(f *cmdutil.Factory) *cobra.Command {
 	var folder string
+	var withStatus bool
 
 	cmd := &cobra.Command{
 		Use:   "ls [folder]",
 		Short: "List job names in a folder",
 		Long: `List job names and URLs. Use this to discover what jobs exist, not to search build history.
+
+Use --with-status to include color in JSON output. Loading status can be slow on large controllers.
 
 Related commands:
   jk search --job-glob '<pattern>'      Search for jobs by pattern`,
@@ -70,10 +73,14 @@ Related commands:
 				path = fmt.Sprintf("/%s/api/json", jenkins.EncodeJobPath(targetFolder))
 			}
 
+			tree := "jobs[name,url]"
+			if withStatus {
+				tree = "jobs[name,url,color]"
+			}
 			var resp jobListResponse
 			_, err = client.Do(
 				client.NewRequest().
-					SetQueryParam("tree", "jobs[name,url,color]"),
+					SetQueryParam("tree", tree),
 				"GET",
 				path,
 				&resp,
@@ -104,6 +111,7 @@ Related commands:
 		},
 	}
 
+	cmd.Flags().BoolVar(&withStatus, "with-status", false, "Include job status (color) in structured output")
 	cmd.Flags().StringVar(&folder, "folder", "", "Folder path to list jobs from")
 	return cmd
 }
