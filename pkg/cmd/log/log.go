@@ -33,17 +33,17 @@ type logOptions struct {
 }
 
 type logOutput struct {
-	JobPath    string `json:"jobPath" yaml:"jobPath"`
-	Build      int64  `json:"build" yaml:"build"`
-	Status     string `json:"status" yaml:"status"`
-	Result     string `json:"result,omitempty" yaml:"result,omitempty"`
-	StartTime  string `json:"startTime,omitempty" yaml:"startTime,omitempty"`
-	Duration   string `json:"duration,omitempty" yaml:"duration,omitempty"`
-	Log        string `json:"log" yaml:"log"`
-	Truncated  bool   `json:"truncated,omitempty" yaml:"truncated,omitempty"`
-	TotalLines uint64 `json:"totalLines,omitempty" yaml:"totalLines,omitempty"`
-	Complete   bool   `json:"complete" yaml:"complete"`
-	StepID     string `json:"stepId,omitempty" yaml:"stepId,omitempty"`
+	JobPath    string  `json:"jobPath" yaml:"jobPath"`
+	Build      int64   `json:"build" yaml:"build"`
+	Status     string  `json:"status" yaml:"status"`
+	Result     string  `json:"result,omitempty" yaml:"result,omitempty"`
+	StartTime  string  `json:"startTime,omitempty" yaml:"startTime,omitempty"`
+	Duration   string  `json:"duration,omitempty" yaml:"duration,omitempty"`
+	Log        string  `json:"log" yaml:"log"`
+	Truncated  bool    `json:"truncated,omitempty" yaml:"truncated,omitempty"`
+	TotalLines *uint64 `json:"totalLines,omitempty" yaml:"totalLines,omitempty"`
+	Complete   bool    `json:"complete" yaml:"complete"`
+	StepID     string  `json:"stepId,omitempty" yaml:"stepId,omitempty"`
 }
 
 type runDetail struct {
@@ -176,10 +176,12 @@ func renderLogSnapshot(cmd *cobra.Command, client *jenkins.Client, opts *logOpti
 	var buf bytes.Buffer
 	var truncated bool
 	var matched uint64
+	var totalLines *uint64
 	var err error
 	if hasLogFilters(opts) {
 		var selected []byte
 		selected, truncated, matched, err = collectFilteredLog(ctx, client, opts, buildNumber)
+		totalLines = &matched
 		_, _ = buf.Write(selected)
 	} else {
 		truncated, err = shared.CollectLogSnapshot(ctx, client, opts.jobPath, buildNumber, opts.maxBytes, &buf)
@@ -195,7 +197,7 @@ func renderLogSnapshot(cmd *cobra.Command, client *jenkins.Client, opts *logOpti
 		Result:     result,
 		Log:        buf.String(),
 		Truncated:  truncated,
-		TotalLines: matched,
+		TotalLines: totalLines,
 		Complete:   !truncated && !detail.Building,
 	}
 	if detail.Timestamp > 0 {
@@ -229,7 +231,7 @@ func renderLogSnapshot(cmd *cobra.Command, client *jenkins.Client, opts *logOpti
 			_, _ = fmt.Fprintln(writer)
 			_, _ = fmt.Fprintln(writer, "(log truncated; the requested log output is incomplete)")
 		}
-		if !opts.plain && matched > uint64(bufLines(buf.Bytes())) {
+		if !opts.plain && opts.tailLines > 0 && matched > uint64(bufLines(buf.Bytes())) {
 			kind := "lines"
 			if opts.grep != nil {
 				kind = "matching lines"

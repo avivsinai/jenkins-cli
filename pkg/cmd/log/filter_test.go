@@ -273,6 +273,30 @@ func TestLogTailFooterShowsMatchedVsShown(t *testing.T) {
 	require.NoError(t, plainCmd.Execute())
 	require.NotContains(t, plain.String(), "showing last")
 
+	// grep-only (no --tail) with a byte-budget prefix: no footer even though
+	// matched > shown; the "(log truncated...)" note covers it.
+	var bigPaths int
+	bigClient, bigCfg := logTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/job/main/7/api/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"building":false,"result":"SUCCESS"}`)
+		case "/job/main/7/consoleText":
+			bigPaths++
+			_, _ = io.WriteString(w, strings.Repeat("matching line content\n", 200000))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	bigF := &cmdutil.Factory{Config: func() (*config.Config, error) { return bigCfg, nil }, JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) { return bigClient, nil }}
+	grepOnly := NewCmdLog(bigF)
+	var grepOnlyOut bytes.Buffer
+	grepOnly.SetOut(&grepOnlyOut)
+	grepOnly.SetArgs([]string{"main", "7", "--grep", "matching"})
+	require.NoError(t, grepOnly.Execute())
+	require.Contains(t, grepOnlyOut.String(), "log truncated")
+	require.NotContains(t, grepOnlyOut.String(), "showing last")
+
 	// --grep footer says "matching lines".
 	grepCmd := NewCmdLog(f)
 	var grepOut bytes.Buffer
@@ -303,8 +327,22 @@ func TestLogTailJSONReportsTotalLines(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	var output logOutput
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &output))
-	require.Equal(t, uint64(100), output.TotalLines)
+	require.NotNil(t, output.TotalLines)
+	require.Equal(t, uint64(100), *output.TotalLines)
 	require.Equal(t, 5, strings.Count(output.Log, "line\n"))
+
+	// A filter run with zero matches still reports totalLines: 0.
+	zeroCmd := NewCmdLog(f)
+	zeroCmd.PersistentFlags().Bool("json", false, "JSON")
+	var zeroOut bytes.Buffer
+	zeroCmd.SetOut(&zeroOut)
+	zeroCmd.SetArgs([]string{"main", "7", "--grep", "nomatch", "--json"})
+	require.NoError(t, zeroCmd.Execute())
+	var zero logOutput
+	require.NoError(t, json.Unmarshal(zeroOut.Bytes(), &zero))
+	require.NotNil(t, zero.TotalLines)
+	require.Equal(t, uint64(0), *zero.TotalLines)
+	require.Contains(t, zeroOut.String(), `"totalLines":0`)
 
 	// A grep that matches every line: footer absent because matched == shown.
 	allCmd := NewCmdLog(f)
