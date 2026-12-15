@@ -163,12 +163,63 @@ func streamLogFollow(cmd *cobra.Command, client *jenkins.Client, opts *logOption
 		return err
 	}
 
+	// Jenkins can exhaust the progressive log before the build has finished.
+	// Keep watching the run itself so follow always ends at a final result.
+	statusPath := fmt.Sprintf("/%s/%d/api/json", jenkins.EncodeJobPath(opts.jobPath), buildNumber)
+	for detail.Building {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		resp, err := client.Do(client.NewRequest().SetContext(ctx), http.MethodGet, statusPath, detail)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode() >= 400 {
+			return fmt.Errorf("view run %s #%d: %s", opts.jobPath, buildNumber, resp.Status())
+		}
+		if detail.Building {
+			timer := time.NewTimer(opts.interval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	result = strings.ToUpper(strings.TrimSpace(detail.Result))
+	if result == "" {
+		result = "SUCCESS"
+	}
+
 	if !opts.plain {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout())
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Run status: %s", strings.ToUpper(result))
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Run status: %s", result)
 		_, _ = fmt.Fprintln(cmd.OutOrStdout())
 	}
+	if code := logExitCode(result); code != 0 {
+		return shared.NewExitError(code, "")
+	}
 	return nil
+}
+
+func logExitCode(result string) int {
+	switch result {
+	case "SUCCESS":
+		return 0
+	case "UNSTABLE":
+		return 10
+	case "FAILURE":
+		return 11
+	case "ABORTED":
+		return 12
+	case "NOT_BUILT":
+		return 13
+	case "RUNNING":
+		return 14
+	default:
+		return 0
+	}
 }
 
 func renderLogSnapshot(cmd *cobra.Command, client *jenkins.Client, opts *logOptions, buildNumber int, detail *runDetail, status, result string) error {

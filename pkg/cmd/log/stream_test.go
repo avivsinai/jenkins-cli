@@ -18,6 +18,45 @@ import (
 	"github.com/avivsinai/jenkins-cli/pkg/cmdutil"
 )
 
+func TestLogFollowWaitsForFinalResultAndUsesItsExitCode(t *testing.T) {
+	statusRequests := 0
+	client, cfg := logTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/job/app/7/api/json":
+			statusRequests++
+			w.Header().Set("Content-Type", "application/json")
+			if statusRequests == 1 {
+				_, _ = io.WriteString(w, `{"building":true,"result":null}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"building":false,"result":"FAILURE"}`)
+		case "/job/app/7/logText/progressiveText":
+			w.Header().Set("X-More-Data", "false")
+			_, _ = io.WriteString(w, "done\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	f := &cmdutil.Factory{
+		Config: func() (*config.Config, error) { return cfg, nil },
+		JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) {
+			return client, nil
+		},
+	}
+	var out bytes.Buffer
+	cmd := NewCmdLog(f)
+	cmd.SetOut(&out)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"app", "7", "--follow", "--interval", "1ms"})
+
+	err := cmd.Execute()
+	var exitErr *cmdutil.ExitError
+	require.ErrorAs(t, err, &exitErr, "log --follow must return the final FAILURE exit code, not succeed while the build is running")
+	require.Equal(t, 11, exitErr.Code)
+	require.Equal(t, 2, statusRequests, "log --follow must poll the build again after the progressive stream ends")
+	require.Contains(t, out.String(), "Run status: FAILURE", "log --follow must print the freshly fetched final result")
+}
+
 func TestLogFollowStreamsLargeCompletedResponse(t *testing.T) {
 	const size = 8 * 1024 * 1024
 	firstWrite := make(chan struct{})
