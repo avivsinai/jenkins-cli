@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `jk run view <jobPath>` and `jk log <jobPath>` accept an omitted build number and resolve the job's `lastBuild` with one API call; jobs without builds fail with a clear error.
+
 ## [0.0.50] - 2026-12-14
 ### Changed
 - Publish skills with a pinned version of Skild and locked dependencies.

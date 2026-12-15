@@ -54,7 +54,9 @@ jk job ls
 jk job view team/app
 jk run ls team/app
 jk run view team/app 128
+jk run view team/app        # lastBuild
 jk log team/app 128 --follow
+jk log team/app             # lastBuild
 jk artifact ls team/app 128
 jk test report team/app 128
 jk queue ls

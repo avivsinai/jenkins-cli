@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -60,13 +59,15 @@ func NewCmdLog(f *cmdutil.Factory) *cobra.Command {
 	}
 
 	cmd := &cobra.Command{
-		Use:   "log <jobPath> <buildNumber>",
+		Use:   "log <jobPath> [buildNumber]",
 		Short: "Show Jenkins run logs",
-		Long:  "Display the console log for a Jenkins run. Add --follow to stream live output similar to `gh run view --log`.",
-		Args:  cobra.ExactArgs(2),
+		Long:  "Display the console log for a Jenkins run. When buildNumber is omitted, the job's lastBuild is used. Add --follow to stream live output similar to `gh run view --log`.",
+		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.jobPath = args[0]
-			opts.buildString = args[1]
+			if len(args) > 1 {
+				opts.buildString = args[1]
+			}
 			return runLog(cmd, f, opts)
 		},
 	}
@@ -93,13 +94,14 @@ func runLog(cmd *cobra.Command, f *cmdutil.Factory, opts *logOptions) error {
 		return err
 	}
 
-	num, err := strconv.Atoi(opts.buildString)
+	num64, err := shared.ResolveBuildNumber(client, opts.jobPath, opts.buildString)
 	if err != nil {
-		return fmt.Errorf("invalid build number: %w", err)
+		return err
 	}
-	if num <= 0 {
-		return errors.New("build number must be positive")
+	if num64 > int64(^uint(0)>>1) {
+		return errors.New("build number is too large")
 	}
+	num := int(num64)
 
 	encoded := jenkins.EncodeJobPath(opts.jobPath)
 	if encoded == "" {
