@@ -6,9 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.0.53] - 2026-12-15
 ### Fixed
 - `jk artifact download` stages downloads before replacing existing files and refuses replacements when write access or equivalent file access controls cannot be verified.
 - `jk log --follow` waits for the build to finish and prints the final run status instead of exiting when the progressive log ends early.
+
 
 ## [0.0.52] - 2026-12-15
 ### Fixed
