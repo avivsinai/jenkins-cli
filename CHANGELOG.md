@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.0.51] - 2026-12-15
 ### Changed
 - `jk job ls` requests only names and URLs by default. Use `--with-status` to restore the `color` field in JSON output.
 
@@ -17,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `jk run view <jobPath>` and `jk log <jobPath>` accept an omitted build number and resolve the job's `lastBuild` with one API call; jobs without builds fail with a clear error.
+
 
 ## [0.0.50] - 2026-12-14
 ### Changed
