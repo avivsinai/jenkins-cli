@@ -137,6 +137,14 @@ jk log team/app/pipeline 128 --grep '(?i)error|fail' --tail 20 --json # last 20 
 jk artifact download team/app/pipeline 128 -p "**/*.xml" -o out/
 ```
 
+Artifact downloads stage the file before replacing the destination. An
+existing file must be regular, writable, and have access controls that the
+command can verify on the replacement. Replacement uses a new file, not
+the original inode, and does not promise to copy arbitrary file metadata.
+Network and unsupported filesystems, extra access metadata such as SELinux
+labels, and macOS builds without cgo can cause a refusal. If replacement
+is refused, use a new directory with `--output`.
+
 Mutating commands do not automatically retry transport failures: Jenkins may
 have accepted the action before its reply was lost. Check the server state
 before submitting again. Read retries and one authentication/crumb refresh after

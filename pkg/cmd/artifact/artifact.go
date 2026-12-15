@@ -1,6 +1,8 @@
 package artifact
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -240,41 +242,149 @@ func fetchArtifacts(cmd *cobra.Command, f *cmdutil.Factory, jobPath, buildNumber
 	return resp.Artifacts, nil
 }
 
+// ErrSymlinkDestination is returned when the artifact destination is a symlink.
+var ErrSymlinkDestination = errors.New("refusing to write through a symlink")
+
+func randomSuffix() string {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		panic(fmt.Sprintf("generate artifact temp suffix: %v", err))
+	}
+	return hex.EncodeToString(buf[:])
+}
+
 func saveArtifact(destPath string, body io.ReadCloser) (err error) {
-	defer func() {
-		if cerr := body.Close(); cerr != nil {
-			closeErr := fmt.Errorf("close artifact body: %w", cerr)
-			if err != nil {
-				err = errors.Join(err, closeErr)
-			} else {
-				err = closeErr
-			}
+	bodyClosed := false
+	closeBody := func() error {
+		bodyClosed = true
+		if err := body.Close(); err != nil {
+			return fmt.Errorf("close artifact body: %w", err)
 		}
-		if err != nil {
-			if removeErr := os.Remove(destPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-				err = errors.Join(err, fmt.Errorf("remove artifact %q: %w", destPath, removeErr))
+		return nil
+	}
+	defer func() {
+		if !bodyClosed {
+			if closeErr := closeBody(); closeErr != nil {
+				err = errors.Join(err, closeErr)
 			}
 		}
 	}()
 
-	file, err := os.Create(destPath)
+	info, statErr := os.Lstat(destPath)
+	if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("artifact destination %q: %w", destPath, ErrSymlinkDestination)
+	}
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("inspect artifact destination %q: %w", destPath, statErr)
+	}
+	if statErr == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("artifact destination %q is not a regular file", destPath)
+	}
+	if info != nil {
+		if info.Mode().Perm()&0o222 == 0 {
+			return artifactReplacementError(destPath, os.ErrPermission)
+		}
+		if info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+			return artifactReplacementError(destPath, errors.New("destination has special mode bits"))
+		}
+	}
+
+	tmpPath := filepath.Join(filepath.Dir(destPath), ".jk-artifact-"+randomSuffix())
+	// New files use the process umask as os.Create did; keep replacement
+	// temporaries private on POSIX until the transfer has finished.
+	mode := os.FileMode(0o666)
+	if info != nil {
+		mode = 0o600
+	}
+	file, err := os.OpenFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return fmt.Errorf("create artifact %q: %w", destPath, err)
 	}
+	closed := false
 	defer func() {
-		if cerr := file.Close(); cerr != nil {
-			closeErr := fmt.Errorf("close file %q: %w", destPath, cerr)
-			if err != nil {
-				err = errors.Join(err, closeErr)
-			} else {
-				err = closeErr
+		if !closed {
+			if cerr := file.Close(); cerr != nil {
+				err = errors.Join(err, fmt.Errorf("close file %q: %w", tmpPath, cerr))
+			}
+		}
+		if err != nil {
+			if removeErr := os.Remove(tmpPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				err = errors.Join(err, fmt.Errorf("remove temporary artifact %q: %w", tmpPath, removeErr))
 			}
 		}
 	}()
 
+	if info != nil {
+		if err := verifyArtifactReplacement(destPath, info, file); err != nil {
+			return artifactReplacementError(destPath, err)
+		}
+	}
 	if _, err = io.Copy(file, body); err != nil {
 		return fmt.Errorf("write artifact %q: %w", destPath, err)
 	}
+	// A failed response close is still a failed download. Report it before
+	// replacing the destination; the deferred cleanup removes only the temp.
+	if err = closeBody(); err != nil {
+		return err
+	}
+	if info != nil {
+		if err := file.Chmod(info.Mode().Perm()); err != nil {
+			return artifactReplacementError(destPath, err)
+		}
+		staged, err := file.Stat()
+		if err != nil {
+			return artifactReplacementError(destPath, err)
+		}
+		if staged.Mode().Perm() != info.Mode().Perm() {
+			return artifactReplacementError(destPath, errors.New("replacement mode does not match destination"))
+		}
+		if err := verifyArtifactReplacement(destPath, info, file); err != nil {
+			return artifactReplacementError(destPath, err)
+		}
+	} else if _, err := os.Lstat(destPath); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			err = errors.New("destination appeared during download")
+		}
+		return artifactReplacementError(destPath, err)
+	}
+	closeErr := file.Close()
+	closed = true
+	if closeErr != nil {
+		return fmt.Errorf("close file %q: %w", tmpPath, closeErr)
+	}
+	if err = os.Rename(tmpPath, destPath); err != nil {
+		return fmt.Errorf("replace artifact %q: %w", destPath, err)
+	}
 
 	return nil
+}
+
+func artifactReplacementError(destPath string, err error) error {
+	return fmt.Errorf("cannot safely replace artifact %q: %w; use --output with a new directory", destPath, err)
+}
+
+func verifyArtifactReplacement(path string, expected os.FileInfo, staged *os.File) (err error) {
+	current, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(expected, current) || current.Mode() != expected.Mode() {
+		return errors.New("destination changed during download")
+	}
+	// A rename alone only checks access to the containing directory. Require
+	// the same file write access as the former in-place download, without
+	// truncating or otherwise changing the destination.
+	original, err := openArtifactForWrite(path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, original.Close()) }()
+	opened, err := original.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(expected, opened) || opened.Mode() != expected.Mode() {
+		return errors.New("destination changed during download")
+	}
+	return verifyArtifactAccess(original, staged)
 }
