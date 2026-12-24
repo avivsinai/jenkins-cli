@@ -376,7 +376,7 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
 - Plugin name: `jk-api` (working name).
 - Built with Jenkins plugin parent POM, Java 11 (matching Jenkins LTS baseline 2.361+).
 - Provides REST endpoints under `/jk/api/**` and SSE topics under `/jk/events/**`.
-- Packages Jenkins descriptors to register capabilities; CLI detects plugin via `GET /jk/api/status`.
+- Packages Jenkins descriptors to register capabilities; the CLI will detect the plugin via `GET /jk/api/status` (planned).
 
 ### 10.2 Runs Facade
 - Endpoint: `GET /jk/api/runs?jobPath=<path>&limit=<n>&after=<buildNumber>` returns normalized list of runs (id, number, status, result, startTime, duration, branch, commit, stages, artifacts, testSummary).
@@ -427,7 +427,7 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
 ### 10.7 Packaging & Dependencies
 - Depends on Pipeline, Credentials, SSE Gateway, Job DSL plugins via optional dependencies; features degrade gracefully when absent.
 - Ships with simple configuration page allowing admins to disable individual endpoints or require admin approval.
-- Versioned REST contract; `/jk/api/status` returns `{ "version": "1.0.0", "features": ["runs","credentials","events"], "minClient": "0.3.0", "recommendedClient": "1.0.0" }`. CLI compares against `X-JK-Client` header, warns on incompatibility, and falls back to core APIs when below `minClient`.
+- Versioned REST contract; `/jk/api/status` returns `{ "version": "1.0.0", "features": ["runs","credentials","events"], "minClient": "0.3.0", "recommendedClient": "1.0.0" }`. Planned: the CLI compares its version, warns on incompatibility, and falls back to core APIs when it is below `minClient`.
 
 ## 11. Security Considerations
 - CLI encourages dedicated service accounts with least privileges; documentation includes recommended Jenkins matrix permissions per command.
