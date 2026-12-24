@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jk run ls --filter` searches the job's history until `--limit` matching runs are found, and `--group-by` counts every matching run. Before, both looked at only the newest `--limit` plus 50 builds and then reported that there was nothing more. One command searches up to 5000 builds; if that bound stops it, the output says so (`scanStoppedAfter` in JSON) and gives a cursor for the older builds.
 - `jk run ls --json` always includes `items`, also when no run matches.
 - `jk search` searches at most `--max-scan` builds per job, as documented, instead of up to 50 more.
+- `jk artifact download` can replace a file on macOS that has only the `com.apple.provenance` attribute, which macOS adds to files that `jk` downloaded.
 
 ## [0.0.53] - 2026-12-15
 ### Fixed
