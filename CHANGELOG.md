@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jk run start --follow` and `jk run rerun --follow` print the log to its end before they report the result. The last lines of a failed build are no longer lost, and `still running` lines no longer appear inside the log.
 - `--follow`, `--wait` and `jk run watch` keep waiting through up to five consecutive 5xx replies instead of failing on the first one.
 - A finished build without a result is reported as `UNKNOWN` instead of `SUCCESS` by `jk run start`, `jk run rerun`, `jk run view` and `jk log`. `jk run` with `--follow`, `--wait` or `--exit-status` exits 1 for it and for any other unrecognized result.
+- `jk run ls --filter` searches the job's history until `--limit` matching runs are found, and `--group-by` counts every matching run. Before, both looked at only the newest `--limit` plus 50 builds and then reported that there was nothing more. One command searches up to 5000 builds; if that bound stops it, the output says so (`scanStoppedAfter` in JSON) and gives a cursor for the older builds.
+- `jk run ls --json` always includes `items`, also when no run matches.
+- `jk search` searches at most `--max-scan` builds per job, as documented, instead of up to 50 more.
 
 ## [0.0.53] - 2026-12-15
 ### Fixed

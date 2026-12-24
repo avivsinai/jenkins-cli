@@ -224,12 +224,14 @@ func findCommitRun(ctx context.Context, client *jenkins.Client, jobPath, commit 
 		if _, err := client.Do(req, http.MethodGet, "/"+jenkins.EncodeJobPath(jobPath)+"/api/json", &response); err != nil {
 			return nil, err
 		}
-		out, _, err := processRunList(jobPath, opts, response.Builds, false, false, false)
-		if err != nil {
-			return nil, err
+		sort.Slice(response.Builds, func(i, j int) bool { return response.Builds[i].Number > response.Builds[j].Number })
+		scan := newRunListScan(jobPath, opts, false, false, false)
+		for _, build := range response.Builds {
+			scan.add(build)
 		}
-		if len(out.Items) > 0 {
-			return &out.Items[0], nil
+		if len(scan.matched) > 0 {
+			item := buildRunListItem(normalizeJobPath(jobPath), scan.matched[0], opts)
+			return &item, nil
 		}
 		if len(response.Builds) < pageSize {
 			return nil, nil
