@@ -132,13 +132,13 @@ func runLog(cmd *cobra.Command, f *cmdutil.Factory, opts *logOptions) error {
 		if shared.WantsJSON(cmd) || shared.WantsYAML(cmd) {
 			return errors.New("--json/--yaml not supported with --follow")
 		}
-		return streamLogFollow(cmd, client, opts, num, path, detail)
+		return streamLogFollow(cmd, client, opts, num, detail)
 	}
 
 	status := statusFromFlags(detail.Building)
 	result := strings.ToUpper(strings.TrimSpace(detail.Result))
-	if status == "completed" && result == "" {
-		result = "SUCCESS"
+	if !detail.Building {
+		result = shared.FinalResult(result)
 	}
 
 	if opts.stepID != "" {
@@ -148,7 +148,7 @@ func runLog(cmd *cobra.Command, f *cmdutil.Factory, opts *logOptions) error {
 	return renderLogSnapshot(cmd, client, opts, num, detail, status, result)
 }
 
-func streamLogFollow(cmd *cobra.Command, client *jenkins.Client, opts *logOptions, buildNumber int, statusPath string, detail *runDetail) error {
+func streamLogFollow(cmd *cobra.Command, client *jenkins.Client, opts *logOptions, buildNumber int, detail *runDetail) error {
 	if !opts.plain {
 		printLogHeading(cmd.OutOrStdout(), opts.jobPath, int64(buildNumber), detail, statusFromFlags(detail.Building), strings.TrimSpace(detail.Result))
 		_, _ = fmt.Fprintln(cmd.OutOrStdout())
@@ -163,26 +163,12 @@ func streamLogFollow(cmd *cobra.Command, client *jenkins.Client, opts *logOption
 		return err
 	}
 
-	// Jenkins can exhaust the progressive log before the build has finished.
-	// Decode each response from scratch: an absent or null result must not
-	// keep a stale result from an earlier poll.
-	for detail.Building {
-		if err := ctx.Err(); err != nil {
+	result := shared.FinalResult(detail.Result)
+	if detail.Building {
+		// Jenkins can exhaust the progressive log before the build has finished.
+		var err error
+		if result, err = shared.WaitForBuild(ctx, client, opts.jobPath, int64(buildNumber), opts.interval); err != nil {
 			return err
-		}
-		var latest runDetail
-		if _, err := client.Do(client.NewRequest().SetContext(ctx), http.MethodGet, statusPath, &latest); err != nil {
-			return err
-		}
-		detail = &latest
-		if detail.Building {
-			timer := time.NewTimer(opts.interval)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			case <-timer.C:
-			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -190,10 +176,6 @@ func streamLogFollow(cmd *cobra.Command, client *jenkins.Client, opts *logOption
 	}
 
 	if !opts.plain {
-		result := strings.ToUpper(strings.TrimSpace(detail.Result))
-		if result == "" {
-			result = "UNKNOWN"
-		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\nRun status: %s\n", result)
 	}
 	return nil

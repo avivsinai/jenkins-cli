@@ -1338,7 +1338,7 @@ func newRunViewCmd(f *cmdutil.Factory) *cobra.Command {
 			}
 
 			// Apply exit-status after normal output
-			if exitStatus {
+			if exitStatus && !detail.Building {
 				code := exitCodeForResult(output.Result)
 				if code != 0 {
 					return shared.NewExitError(code, "")
@@ -1646,9 +1646,23 @@ func followTriggeredRun(cmd *cobra.Command, client *jenkins.Client, jobPath stri
 	}
 
 	streamLogs := !shared.WantsJSON(cmd) && !shared.WantsYAML(cmd) && !resultOnly
-	result, err := monitorRun(cmd, client, jobPath, buildNumber, interval, streamLogs)
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Read the log to its end before the status decides the exit code: the last
+	// lines of a failed build say why it failed.
+	if streamLogs {
+		if err := shared.StreamProgressiveLog(ctx, client, jobPath, int(buildNumber), interval, cmd.OutOrStdout()); err != nil {
+			return err
+		}
+	}
+	result, err := shared.WaitForBuild(ctx, client, jobPath, buildNumber, 2*time.Second)
 	if err != nil {
 		return err
+	}
+	if streamLogs && !shared.WantsQuiet(cmd) {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\nRun #%d completed with status %s\n", buildNumber, result)
 	}
 
 	// Handle --result flag: output only the result
@@ -1770,7 +1784,10 @@ func waitForBuildNumber(client *jenkins.Client, queueLocation string, timeout ti
 	deadline := time.Now().Add(timeout)
 	for {
 		var status queueItemStatus
-		_, err := client.Do(client.NewRequest(), http.MethodGet, queueAPI, &status)
+		err := shared.RetryServerErrors(context.Background(), time.Second, func() error {
+			_, err := client.Do(client.NewRequest(), http.MethodGet, queueAPI, &status)
+			return err
+		})
 		if err != nil {
 			return 0, err
 		}
@@ -1794,69 +1811,6 @@ func waitForBuildNumber(client *jenkins.Client, queueLocation string, timeout ti
 	}
 }
 
-func monitorRun(cmd *cobra.Command, client *jenkins.Client, jobPath string, buildNumber int64, interval time.Duration, streamLogs bool) (string, error) {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	var (
-		logCtx   context.Context
-		cancel   context.CancelFunc
-		logErrCh chan error
-	)
-	if streamLogs {
-		logCtx, cancel = context.WithCancel(ctx)
-		defer cancel()
-		logErrCh = make(chan error, 1)
-		go func() {
-			err := shared.StreamProgressiveLog(logCtx, client, jobPath, int(buildNumber), interval, cmd.OutOrStdout())
-			logErrCh <- err
-		}()
-	}
-
-	statusPath := fmt.Sprintf("/%s/%d/api/json", jenkins.EncodeJobPath(jobPath), buildNumber)
-	lastStatus := time.Time{}
-	for {
-		var detail runDetail
-		_, err := client.Do(client.NewRequest(), http.MethodGet, statusPath, &detail)
-		if err != nil {
-			if cancel != nil {
-				cancel()
-			}
-			if logErrCh != nil {
-				<-logErrCh
-			}
-			return "", err
-		}
-
-		if !detail.Building {
-			if cancel != nil {
-				cancel()
-			}
-			if logErrCh != nil {
-				if err := <-logErrCh; err != nil {
-					return "", err
-				}
-			}
-			result := strings.ToUpper(detail.Result)
-			if result == "" {
-				result = "SUCCESS"
-			}
-			if streamLogs && !shared.WantsQuiet(cmd) {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\nRun #%d completed with status %s\n", detail.Number, result)
-			}
-			return result, nil
-		}
-
-		if streamLogs && !shared.WantsQuiet(cmd) && time.Since(lastStatus) >= 5*time.Second {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Run #%d still running...\n", detail.Number)
-			lastStatus = time.Now()
-		}
-		time.Sleep(2 * time.Second)
-	}
-}
-
 func exitCodeForResult(result string) int {
 	switch strings.ToUpper(result) {
 	case "SUCCESS":
@@ -1872,58 +1826,30 @@ func exitCodeForResult(result string) int {
 	case "RUNNING":
 		return 14
 	default:
-		return 0
+		return 1
 	}
 }
 
-// waitForCompletion polls until the build completes or timeout is reached.
-// Unlike monitorRun, this does NOT stream logs - just polls for completion.
-// Returns the final build result string.
-//
-// TODO: Consider propagating context to Jenkins API calls (client.Do) for
-// proper cancellation. Currently, context is only used for the polling loop.
+// waitForCompletion waits for the final build result, for at most timeout when
+// it is positive.
 func waitForCompletion(ctx context.Context, client *jenkins.Client,
 	jobPath string, buildNumber int64, interval, timeout time.Duration) (string, error) {
 
-	// Validate interval to prevent ticker panic (time.NewTicker panics on interval <= 0)
 	if interval <= 0 {
 		return "", fmt.Errorf("polling interval must be positive, got %v", interval)
 	}
 
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	var timeoutCh <-chan time.Time
 	if timeout > 0 {
-		timer := time.NewTimer(timeout)
-		defer timer.Stop()
-		timeoutCh = timer.C
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout after %v waiting for build to complete", timeout))
+		defer cancel()
 	}
 
-	statusPath := fmt.Sprintf("/%s/%d/api/json", jenkins.EncodeJobPath(jobPath), buildNumber)
-
-	for {
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-timeoutCh:
-			return "", fmt.Errorf("timeout after %v waiting for build to complete", timeout)
-		case <-ticker.C:
-			var detail runDetail
-			_, err := client.Do(client.NewRequest(), http.MethodGet, statusPath, &detail)
-			if err != nil {
-				return "", fmt.Errorf("fetching build status: %w", err)
-			}
-
-			if !detail.Building {
-				result := strings.ToUpper(detail.Result)
-				if result == "" {
-					result = "UNKNOWN"
-				}
-				return result, nil
-			}
-		}
+	result, err := shared.WaitForBuild(ctx, client, jobPath, buildNumber, interval)
+	if err != nil && ctx.Err() != nil {
+		return "", context.Cause(ctx)
 	}
+	return result, err
 }
 
 // resolveJobPath attempts to resolve a job path, with optional fuzzy matching and auto-search on 404

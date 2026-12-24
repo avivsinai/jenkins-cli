@@ -97,6 +97,74 @@ func TestLogFollowWaitsForFinalResult(t *testing.T) {
 	}
 }
 
+func TestLogFollowToleratesServerErrors(t *testing.T) {
+	var statusRequests, logRequests atomic.Int32
+	client, cfg := logTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/job/app/7/api/json":
+			w.Header().Set("Content-Type", "application/json")
+			switch statusRequests.Add(1) {
+			case 1:
+				_, _ = io.WriteString(w, `{"building":true,"result":null}`)
+			case 2:
+				w.WriteHeader(http.StatusBadGateway)
+			default:
+				_, _ = io.WriteString(w, `{"building":false,"result":"FAILURE"}`)
+			}
+		case "/job/app/7/logText/progressiveText":
+			switch logRequests.Add(1) {
+			case 1:
+				w.Header().Set("X-Text-Size", "6")
+				w.Header().Set("X-More-Data", "true")
+				_, _ = io.WriteString(w, "first\n")
+			case 2:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, "proxy error page")
+			default:
+				_, _ = io.WriteString(w, "last, from "+r.URL.Query().Get("start")+"\n")
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	f := &cmdutil.Factory{
+		Config: func() (*config.Config, error) { return cfg, nil },
+		JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) {
+			return client, nil
+		},
+	}
+	var out bytes.Buffer
+	cmd := NewCmdLog(f)
+	cmd.SetOut(&out)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"app", "7", "--follow", "--interval", "1ms"})
+	require.NoError(t, cmd.Execute(), "one 5xx reply must not end the follow")
+	require.Contains(t, out.String(), "first\nlast, from 6\n\nRun status: FAILURE\n")
+}
+
+func TestLogSnapshotReportsEmptyResultAsUnknown(t *testing.T) {
+	client, cfg := logTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/job/app/7/api/json" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"building":false,"result":null}`)
+			return
+		}
+		_, _ = io.WriteString(w, "done\n")
+	}))
+	f := &cmdutil.Factory{
+		Config: func() (*config.Config, error) { return cfg, nil },
+		JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) {
+			return client, nil
+		},
+	}
+	var out bytes.Buffer
+	cmd := NewCmdLog(f)
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"app", "7"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "result: UNKNOWN")
+}
+
 func TestLogFollowStatusPollingRespectsContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
