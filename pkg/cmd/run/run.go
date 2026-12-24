@@ -334,7 +334,7 @@ func newRunStartCmd(f *cmdutil.Factory) *cobra.Command {
 		Long: `Trigger a job run. If the job is not found, will automatically search for similar jobs.
 
 Related commands:
-  jk search --job-glob '<pattern>'      Search for jobs by pattern
+  jk search --job-glob '<pattern>'      Search runs of jobs that match a pattern
   jk job ls --folder '<folder>'         List jobs in a folder`,
 		Example: `  jk run start team/app -p ENV=staging --param-list 'DOMAINS=["a","b","c"]'`,
 		Args:    cobra.ExactArgs(1),
@@ -1299,18 +1299,11 @@ func newRunViewCmd(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
-			testReport, err := shared.FetchTestReport(client, args[0], num)
-			if err != nil {
-				jklog.L().Debug().Err(err).Msg("fetch test report failed")
-			}
-
-			output := buildRunDetailOutput(args[0], *detail, testReport)
-
 			// Handle --result flag
 			if resultOnly {
-				result := strings.ToUpper(output.Result)
-				if result == "" || detail.Building {
-					result = "RUNNING"
+				result := "RUNNING"
+				if !detail.Building {
+					result = shared.FinalResult(detail.Result)
 				}
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), result)
 
@@ -1323,6 +1316,13 @@ func newRunViewCmd(f *cmdutil.Factory) *cobra.Command {
 				}
 				return nil
 			}
+
+			testReport, err := shared.FetchTestReport(client, args[0], num)
+			if err != nil {
+				jklog.L().Debug().Err(err).Msg("fetch test report failed")
+			}
+
+			output := buildRunDetailOutput(args[0], *detail, testReport)
 
 			// Handle --summary flag
 			if summaryOnly {

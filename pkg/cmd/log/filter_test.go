@@ -135,7 +135,7 @@ func logTestClient(t *testing.T, handler http.Handler) (*jenkins.Client, *config
 	cfg := &config.Config{}
 	cfg.SetContext("log-test", &config.Context{URL: srv.URL, Username: "test", AllowInsecureStore: true})
 	require.NoError(t, cfg.SetActive("log-test"))
-	client, err := jenkins.NewClient(context.Background(), cfg, "log-test", jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
+	client, err := jenkins.NewClient(context.Background(), cfg, "log-test", jenkins.WithDisableWarn(true))
 	require.NoError(t, err)
 	return client, cfg
 }

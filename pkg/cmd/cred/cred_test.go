@@ -34,8 +34,7 @@ func TestCreateSecretSubmitsJenkinsForm(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.SetContext("test", &config.Context{URL: server.URL})
 	require.NoError(t, cfg.SetActive("test"))
-	client, err := jenkins.NewClient(context.Background(), cfg, "test",
-		jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
+	client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithDisableWarn(true))
 	require.NoError(t, err)
 	factory := &cmdutil.Factory{
 		Config: func() (*config.Config, error) { return cfg, nil },

@@ -10,12 +10,10 @@ import (
 // NewCmdSearch exposes run search as a top-level command for quick discovery.
 func NewCmdSearch(f *cmdutil.Factory) *cobra.Command {
 	cmd := runcmd.NewCmdRunSearch(f)
-	cmd.Short = "Search Jenkins jobs and runs across folders"
-	cmd.Long = `Search Jenkins jobs and their runs without knowing exact folder paths.
-
-This is equivalent to 'jk run search', exposed at the top level for discoverability.`
-	cmd.Example = `  # Discover job paths that contain "ada"
-  jk search --job-glob "*ada*" --limit 5
+	cmd.Short = "Search Jenkins runs across jobs and folders"
+	cmd.Long += "\n\nThis is equivalent to 'jk run search', exposed at the top level for discoverability."
+	cmd.Example = `  # Find job paths that contain "ada", from the newest run of each job
+  jk search --job-glob "*ada*" --max-scan 1 --limit 100
 
   # Find recent failed builds across a folder
   jk search --folder ci-jobs --filter result=FAILURE --limit 10

@@ -32,7 +32,7 @@ func stepLogFactory(t *testing.T, url string) *cmdutil.Factory {
 	require.NoError(t, store.Set(secret.TokenKey("test"), "token"))
 	cfg := &config.Config{Active: "test"}
 	cfg.SetContext("test", &config.Context{URL: url, Username: "reader", AllowInsecureStore: true})
-	client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
+	client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithDisableWarn(true))
 	require.NoError(t, err)
 	return &cmdutil.Factory{Config: func() (*config.Config, error) { return cfg, nil }, JenkinsClient: func(context.Context, string, ...jenkins.ClientOption) (*jenkins.Client, error) { return client, nil }}
 }

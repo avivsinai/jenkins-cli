@@ -35,7 +35,7 @@ func NewCmdRoot(f *cmdutil.Factory) (*cobra.Command, error) {
 		Long: `Work seamlessly with Jenkins from the command line.
 
 Quick start:
-  jk search --job-glob "*ada*" --limit 5    # discover jobs across folders
+  jk search --job-glob "*ada*" --limit 5    # find recent runs across folders
   jk run start <jobPath> --follow           # trigger and watch a build`,
 		SilenceUsage: true,
 		// The entry point prints the error; cobra must not print it too.

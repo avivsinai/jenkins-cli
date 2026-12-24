@@ -39,7 +39,7 @@ This is `jk`, a GitHub CLI–style interface for Jenkins controllers written in 
 cmd/jk/              → Entry point only; calls internal/jkcmd.Main()
 internal/
   jkcmd/             → CLI initialization and factory wiring
-  jenkins/           → HTTP client (go-resty), CSRF crumb handling, capability detection
+  jenkins/           → HTTP client (go-resty), CSRF crumb handling
   config/            → YAML configuration (<UserConfigDir>/jk/config.yaml)
   secret/            → OS keyring token storage (fallback: encrypted file)
   build/             → Version info (injected via ldflags)
@@ -56,7 +56,7 @@ test/e2e/            → End-to-end tests using testcontainers-go
 
 **Factory Pattern**: `pkg/cmdutil/Factory` provides dependency injection for all commands—IOStreams, Config loader, and JenkinsClient factory.
 
-**Jenkins Client**: Created per-context via `internal/jenkins/Client`. Auto-handles CSRF crumbs, TLS/proxy settings, and capability detection via `/jk/api/status`.
+**Jenkins Client**: Created per-context via `internal/jenkins/Client`. Auto-handles CSRF crumbs and TLS/proxy settings.
 
 **Command Execution Flow**:
 ```
@@ -96,7 +96,7 @@ main.go → jkcmd.Main() → root.NewCmdRoot(factory) → Cobra Execute()
 ## Agent Discovery Patterns
 
 When automating with `jk`:
-- `jk search --job-glob '*pattern*' --json` for cross-folder job discovery
+- `jk search --job-glob '*pattern*' --max-scan 1 --limit 100 --json` for the newest run (and `jobPath`) of each matching job across folders; jobs without runs do not appear
 - `jk run ls <job> --filter result=SUCCESS --since 7d --json` for filtered run queries
 - `jk run params <job>` to inspect parameter metadata before triggering builds
 - `jk help --json` for programmatic command enumeration

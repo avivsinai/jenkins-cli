@@ -23,7 +23,7 @@ func retryTestClient(t *testing.T, url string) *Client {
 	cfg := &config.Config{Contexts: map[string]*config.Context{
 		"test": {URL: url, Username: "test"},
 	}}
-	client, err := NewClient(context.Background(), cfg, "test", WithSkipCapabilityProbe(), WithDisableWarn(true))
+	client, err := NewClient(context.Background(), cfg, "test", WithDisableWarn(true))
 	if err != nil {
 		t.Fatal(err)
 	}

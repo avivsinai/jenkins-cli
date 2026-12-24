@@ -1,6 +1,9 @@
 package run
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
 	"reflect"
 	"testing"
 
@@ -163,4 +166,35 @@ func TestNewCmdRunSearchAcceptsWithMetaFlag(t *testing.T) {
 
 	require.NoError(t, cmd.Flags().Parse([]string{"--with-meta"}))
 	require.Equal(t, "true", flag.Value.String())
+}
+
+func TestRunSearchReportsMaxScanStop(t *testing.T) {
+	client, cfg := watchTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/json" {
+			_, _ = io.WriteString(w, `{"jobs":[{"name":"app","_class":"hudson.model.FreeStyleProject"}]}`)
+			return
+		}
+		// Only the oldest of three builds failed.
+		_, _ = io.WriteString(w, `{"allBuilds":[{"number":3,"result":"SUCCESS"},{"number":2,"result":"SUCCESS"},{"number":1,"result":"FAILURE"}]}`)
+	})
+	search := func(args ...string) string {
+		cmd, stdout, _ := newWatchTestCommand(client, cfg)
+		cmd.SetArgs(append([]string{"run", "search", "--filter", "result=FAILURE"}, args...))
+		require.NoError(t, cmd.Execute())
+		return stdout.String()
+	}
+
+	stopped := search("--max-scan", "2")
+	require.NotContains(t, stopped, "No matching runs found", "build 1 matches but was not searched")
+	require.Contains(t, stopped, "Stopped at --max-scan 2")
+
+	var out struct {
+		Items            []runSearchItem `json:"items"`
+		ScanStoppedAfter int             `json:"scanStoppedAfter"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(search("--max-scan", "2", "--json")), &out))
+	require.Empty(t, out.Items)
+	require.Equal(t, 2, out.ScanStoppedAfter)
+
+	require.NotContains(t, search("--max-scan", "3"), "Stopped at", "the whole history was searched")
 }

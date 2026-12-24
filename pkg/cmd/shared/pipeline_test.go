@@ -34,7 +34,7 @@ func newPipelineClient(t *testing.T, url string) *jenkins.Client {
 	require.NoError(t, store.Set(secret.TokenKey("test"), "read-only-token"))
 	cfg := &config.Config{}
 	cfg.SetContext("test", &config.Context{URL: url, Username: "reader", AllowInsecureStore: true})
-	client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
+	client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithDisableWarn(true))
 	require.NoError(t, err)
 	return client
 }

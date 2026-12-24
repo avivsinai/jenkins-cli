@@ -117,12 +117,12 @@ cp -r jenkins-cli/skills/jk ~/.claude/skills/
 
 ## Quickstart
 
-Find jobs fast with `jk search` (alias for `jk run search`) before drilling into specific pipelines.
+Find recent runs across folders with `jk search` (alias for `jk run search`) before drilling into specific pipelines. It lists runs, newest first: a job without runs does not appear, and one busy job can fill `--limit`. `--max-scan 1` gives only the newest run of each job. `jk job ls [folder]` lists the jobs in one folder.
 
 ```bash
 jk auth login https://jenkins.company.example      # authenticate and create a context
 jk context ls                                      # list available contexts
-jk search --job-glob '*deploy-*' --limit 5 --json               # discover job paths across folders
+jk search --job-glob '*deploy-*' --max-scan 1 --limit 100 --json   # newest run of each matching job, with its job path
 jk job create auth-relay --folder platform/services --repo-owner playg --repository my-service-repo --script-path services/auth-relay/Jenkinsfile --credentials bitbucket-ro
 jk job config platform/services/auth-relay | rg scriptPath
 jk job configure platform/services/auth-relay --script-path services/auth-relay/Jenkinsfile

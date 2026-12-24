@@ -60,10 +60,12 @@ func NewCmdRunSearch(f *cmdutil.Factory) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "search",
-		Short: "Search Jenkins jobs and runs across folders",
-		Long:  "Discover Jenkins jobs and runs without knowing exact folder paths. Combine job globs and run filters to home in on the builds you need.",
-		Example: `  # Discover job paths that contain "ada"
-  jk run search --job-glob "*ada*" --limit 5
+		Short: "Search Jenkins runs across jobs and folders",
+		Long: `Search Jenkins runs without knowing exact folder paths. Combine job globs and run filters to home in on the builds you need.
+
+The result is a list of runs, newest first, not a list of jobs. A job without runs does not appear, and one busy job can fill --limit. Use --max-scan 1 to get only the newest run of each job, or 'jk job ls' to list the jobs in one folder.`,
+		Example: `  # Find job paths that contain "ada", from the newest run of each job
+  jk run search --job-glob "*ada*" --max-scan 1 --limit 100
 
   # Find recent failed builds across a folder
   jk run search --folder ci-jobs --filter result=FAILURE --limit 10
@@ -163,6 +165,7 @@ func NewCmdRunSearch(f *cmdutil.Factory) *cobra.Command {
 
 func executeRunSearch(ctx context.Context, client *jenkins.Client, jobPaths []string, opts runSearchOptions) (runSearchOutput, error) {
 	items := make([]runSearchItem, 0, opts.Limit)
+	scanStoppedAfter := 0
 	for _, jobPath := range jobPaths {
 		if ctx != nil && ctx.Err() != nil {
 			return runSearchOutput{}, ctx.Err()
@@ -180,6 +183,11 @@ func executeRunSearch(ctx context.Context, client *jenkins.Client, jobPaths []st
 		out, err := executeRunList(ctx, client, jobPath, listOpts)
 		if err != nil {
 			return runSearchOutput{}, err
+		}
+
+		// Older builds matter only while this job alone cannot fill the result.
+		if out.NextCursor != "" && len(out.Items) < opts.Limit {
+			scanStoppedAfter = opts.MaxScan
 		}
 
 		for _, item := range out.Items {
@@ -202,7 +210,7 @@ func executeRunSearch(ctx context.Context, client *jenkins.Client, jobPaths []st
 		Selection:   append([]string{}, opts.SelectFields...),
 	}
 
-	return runSearchOutput{SchemaVersion: "1.0", Items: items, Metadata: metadata}, nil
+	return runSearchOutput{SchemaVersion: "1.0", Items: items, ScanStoppedAfter: scanStoppedAfter, Metadata: metadata}, nil
 }
 
 func discoverJobs(ctx context.Context, client *jenkins.Client, folderPath, jobGlob string, maxDepth int) ([]string, error) {
@@ -420,7 +428,7 @@ func sinceString(t *time.Time) string {
 
 func renderRunSearchHuman(cmd *cobra.Command, output runSearchOutput) error {
 	w := cmd.OutOrStdout()
-	if len(output.Items) == 0 {
+	if len(output.Items) == 0 && output.ScanStoppedAfter == 0 {
 		_, _ = fmt.Fprintln(w, "No matching runs found")
 		return nil
 	}
@@ -430,6 +438,9 @@ func renderRunSearchHuman(cmd *cobra.Command, output runSearchOutput) error {
 			result = strings.ToUpper(strings.TrimSpace(item.Status))
 		}
 		_, _ = fmt.Fprintf(w, "%s\t#%d\t%s\t%s\t%s\n", item.JobPath, item.Number, result, item.StartTime, shared.DurationString(item.DurationMs))
+	}
+	if output.ScanStoppedAfter > 0 {
+		_, _ = fmt.Fprintf(w, "Stopped at --max-scan %d per job; any older builds were not searched\n", output.ScanStoppedAfter)
 	}
 	return nil
 }
