@@ -341,7 +341,10 @@ func buildRunListItem(jobPath string, inspection *runInspection, opts runListOpt
 func buildRunDetailOutput(jobPath string, detail runDetail, testReport *shared.TestReport) runDetailOutput {
 	normalized := normalizeJobPath(jobPath)
 	status := statusFromFlags(detail.Building)
-	result := resultForList(detail.Result, detail.Building)
+	result := ""
+	if !detail.Building {
+		result = shared.FinalResult(detail.Result)
+	}
 
 	parameters := extractParameters(detail)
 	scm := extractSCMInfo(normalized, detail.Actions, detail.ChangeSet)

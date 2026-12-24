@@ -20,7 +20,7 @@ This document is normative for the Jenkins CLI (`jk`) JSON output modes and the 
   "jobPath": "team/app/main",
   "url": "https://jenkins.example/job/team/job/app/job/main/128/",
   "status": "completed",                 // queued | running | completed
-  "result": "SUCCESS",                   // SUCCESS | UNSTABLE | FAILURE | ABORTED | NOT_BUILT | null
+  "result": "SUCCESS",                   // SUCCESS | UNSTABLE | FAILURE | ABORTED | NOT_BUILT | UNKNOWN | null
   "startTime": "2025-08-12T18:24:03Z",
   "durationMs": 92345,
   "estimatedDurationMs": 110000,
@@ -490,7 +490,7 @@ No `jk` command consumes this stream yet; the CLI only probes `/sse-gateway/stat
 | Field    | Allowed values                                                       |
 |----------|---------------------------------------------------------------------|
 | `status` | `queued`, `running`, `completed`                                    |
-| `result` | `SUCCESS`, `UNSTABLE`, `FAILURE`, `ABORTED`, `NOT_BUILT`, `null`    |
+| `result` | `SUCCESS`, `UNSTABLE`, `FAILURE`, `ABORTED`, `NOT_BUILT`, `UNKNOWN`, `null` |
 | `topic`  | `run.started`, `run.progress`, `run.completed`, `queue.entered`, `queue.left`, `node.online`, `node.offline` |
 
 All enumerations are case-sensitive.

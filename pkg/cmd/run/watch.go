@@ -100,7 +100,7 @@ func newRunWatchCmd(f *cmdutil.Factory) *cobra.Command {
 			case errors.Is(err, context.Canceled):
 				return shared.NewExitError(130, "commit watch cancelled")
 			case opts.exitStatus:
-				code := watchExitCode(output.Result)
+				code := exitCodeForResult(output.Result)
 				if code != 0 {
 					return shared.NewExitError(code, "")
 				}
@@ -134,8 +134,11 @@ func watchCommitRun(ctx context.Context, client *jenkins.Client, opts *runWatchO
 			return err
 		}
 		if output.Number == 0 {
-			match, err := findCommitRun(ctx, client, output.JobPath, opts.commit)
-			if err != nil {
+			var match *runListItem
+			if err := shared.RetryServerErrors(ctx, opts.interval, func() (err error) {
+				match, err = findCommitRun(ctx, client, output.JobPath, opts.commit)
+				return err
+			}); err != nil {
 				return err
 			}
 			if match != nil {
@@ -146,8 +149,11 @@ func watchCommitRun(ctx context.Context, client *jenkins.Client, opts *runWatchO
 		if output.Number > 0 {
 			var detail runDetail
 			path := fmt.Sprintf("/%s/%d/api/json", jenkins.EncodeJobPath(output.JobPath), output.Number)
-			req := client.NewRequest().SetContext(ctx).SetQueryParam("tree", "number,url,building,result,duration")
-			if _, err := client.Do(req, http.MethodGet, path, &detail); err != nil {
+			if err := shared.RetryServerErrors(ctx, opts.interval, func() error {
+				req := client.NewRequest().SetContext(ctx).SetQueryParam("tree", "number,url,building,result,duration")
+				_, err := client.Do(req, http.MethodGet, path, &detail)
+				return err
+			}); err != nil {
 				return err
 			}
 			if detail.URL != "" {
@@ -156,9 +162,7 @@ func watchCommitRun(ctx context.Context, client *jenkins.Client, opts *runWatchO
 			output.DurationMs = detail.Duration
 			output.Result = strings.ToUpper(strings.TrimSpace(detail.Result))
 			if !detail.Building {
-				if output.Result == "" {
-					output.Result = "UNKNOWN"
-				}
+				output.Result = shared.FinalResult(detail.Result)
 				output.Status = "completed"
 				emit(fmt.Sprintf("Finished #%d: %s (%s)", output.Number, output.Result, shared.DurationString(detail.Duration)))
 				return nil
@@ -166,8 +170,11 @@ func watchCommitRun(ctx context.Context, client *jenkins.Client, opts *runWatchO
 			output.Status = "running"
 		}
 
-		queue, err := watchQueue(ctx, client)
-		if err != nil {
+		var queue []queueListItem
+		if err := shared.RetryServerErrors(ctx, opts.interval, func() (err error) {
+			queue, err = watchQueue(ctx, client)
+			return err
+		}); err != nil {
 			return err
 		}
 		if output.Number == 0 {
@@ -281,13 +288,4 @@ func watchTaskIsBuild(taskURL, jobPath string, number int64) bool {
 	// complete job segments plus build number, not the localized task name.
 	expected := jenkins.EncodeJobPath(jobPath) + fmt.Sprintf("/%d", number)
 	return watchTaskPath(taskURL) == expected
-}
-
-func watchExitCode(result string) int {
-	switch strings.ToUpper(result) {
-	case "SUCCESS", "UNSTABLE", "FAILURE", "ABORTED", "NOT_BUILT", "RUNNING":
-		return exitCodeForResult(result)
-	default:
-		return 1
-	}
 }

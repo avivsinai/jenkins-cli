@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-resty/resty/v2"
+
 	"github.com/avivsinai/jenkins-cli/internal/jenkins"
 )
 
@@ -23,26 +25,30 @@ func StreamProgressiveLog(ctx context.Context, client *jenkins.Client, jobPath s
 	path := fmt.Sprintf("/%s/%d/logText/progressiveText", encoded, buildNumber)
 
 	for {
-		if ctx != nil {
-			select {
-			case <-ctx.Done():
-				return nil
-			default:
+		if ctx.Err() != nil {
+			return nil
+		}
+
+		var resp *resty.Response
+		err := RetryServerErrors(ctx, interval, func() error {
+			req := client.NewStreamingRequest().
+				SetHeader("Accept", "text/plain").
+				SetQueryParam("start", strconv.Itoa(offset)).
+				SetDoNotParseResponse(true).
+				SetContext(ctx)
+			var err error
+			resp, err = client.DoRaw(req, http.MethodGet, path, nil)
+			if err != nil || resp.StatusCode() < 400 || resp.StatusCode() == http.StatusRequestedRangeNotSatisfiable {
+				return err
 			}
-		}
-
-		req := client.NewStreamingRequest().
-			SetHeader("Accept", "text/plain").
-			SetQueryParam("start", strconv.Itoa(offset)).
-			SetDoNotParseResponse(true)
-
-		if ctx != nil {
-			req.SetContext(ctx)
-		}
-
-		resp, err := client.DoRaw(req, http.MethodGet, path, nil)
+			if body := resp.RawBody(); body != nil {
+				_ = body.Close()
+			}
+			return fmt.Errorf("stream log for %s #%d: %w", jobPath, buildNumber,
+				&jenkins.HTTPStatusError{StatusCode: resp.StatusCode(), Status: resp.Status()})
+		})
 		if err != nil {
-			if ctx != nil && ctx.Err() != nil {
+			if ctx.Err() != nil {
 				return nil
 			}
 			return err
@@ -55,12 +61,6 @@ func StreamProgressiveLog(ctx context.Context, client *jenkins.Client, jobPath s
 			offset = 0
 			time.Sleep(interval)
 			continue
-		}
-		if resp.StatusCode() >= 400 {
-			if body := resp.RawBody(); body != nil {
-				_ = body.Close()
-			}
-			return fmt.Errorf("stream log for %s #%d: %s", jobPath, buildNumber, resp.Status())
 		}
 
 		body := resp.RawBody()

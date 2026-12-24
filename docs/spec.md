@@ -256,6 +256,10 @@ lookup failures are errors rather than silently selecting a library checkout.
 | NOT_BUILT | 13        |
 | RUNNING   | 14        |
 
+A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted result exit 1.
+
+`run start/rerun --follow` read the progressive log to its end, then poll the build status, which decides the exit code. Wait loops (`--follow`, `--wait`, `run watch`) tolerate up to five consecutive 5xx replies to a read; the triggering request is never repeated.
+
 `jk run view --result --exit-status` also uses RUNNING=14 when a build is still in progress. Other commands keep the general-purpose codes, surfaced consistently in help text and docs.
 
 #### Commit watching

@@ -541,3 +541,4 @@ All commands support:
 | 12 | ABORTED |
 | 13 | NOT_BUILT |
 | 14 | RUNNING |
+| 1 | UNKNOWN (finished without a result) or any other result |
