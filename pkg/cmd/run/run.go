@@ -583,6 +583,9 @@ func executeRunList(ctx context.Context, client *jenkins.Client, jobPath string,
 	// Without a filter or group, one window past the limit is enough. Otherwise
 	// matches can be anywhere in the history, so page back up to the scan bound.
 	fetchLimit := opts.Limit + runListHeadroom
+	if fetchLimit < opts.Limit { // overflow
+		fetchLimit = opts.Limit
+	}
 	searchHistory := len(opts.Filters) > 0 || opts.GroupBy != ""
 	maxScan := opts.MaxScan
 	if maxScan <= 0 {
