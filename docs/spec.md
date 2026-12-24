@@ -274,7 +274,7 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
   - `--filter key[op]value` (repeatable) covering result/status/branch, parameter prefixes (`param.*`), artifact prefixes (`artifact.*`), and cause data.
   - `--since` with RFC3339 timestamps or human durations (`72h`, `7d`) to short-circuit scans.
   - `--select field1,field2` to project additional fields into a stable `fields{}` map for agents.
-  - `--group-by FIELD` with `--agg count|first|last` to surface grouped aggregates alongside recent items.
+  - `--group-by FIELD` with `--agg count|first|last` to surface grouped aggregates alongside recent items. Groups count every matching run in the searched history; `--limit` caps only the items.
   - `--with-meta` to attach machine-readable metadata (available filters/operators, inferred parameters, selectable fields, applied selections, grouping context).
   - `--include-queued` to prepend queued (not yet started) builds to the output. Queued items use a synthetic ID format `<jobPath>/q<queueId>` (e.g., `team/app/q12345`), have `number: 0`, `status: "queued"`, and include `queueReason` in the `fields{}` map. The `--limit` flag applies to the combined list of queued items and completed builds. Note: `--filter` expressions apply only to completed builds; queued items are always included when `--include-queued` is set, since they lack result/duration/branch metadata.
 - Responses now include a `schemaVersion` (currently `1.0`), optional `groups[]`, and a `metadata` block when requested:
@@ -295,7 +295,7 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
   }
   ```
 - Human-readable output mirrors the classic `#<number> RESULT START DURATION` table, switches to a grouped summary when `--group-by` is provided, and still emits `Next cursor: <value>` when more data is available.
-- Against baseline Jenkins endpoints, the CLI reads retained history in bounded `allBuilds` ranges and applies `--limit` client-side. The CLI checks that consecutive ranges overlap. If the history shifts too far during a request, retry with the same cursor.
+- Against baseline Jenkins endpoints, the CLI reads retained history in bounded `allBuilds` ranges and applies `--limit` client-side. `--filter` and `--group-by` search up to 5000 builds per command (`--limit` plus 50 if that is larger); if that bound stops the search, the output reports the number of builds searched (`scanStoppedAfter` in JSON) and a cursor for the older ones. The CLI checks that consecutive ranges overlap. If the history shifts too far during a request, retry with the same cursor.
 
 #### 9.7.1 Run command structured output
 - `jk run ls --json` follows the enhanced schema above. When `--select` is used, the selected attributes appear under `item.fields{}` while the canonical columns remain stable for humans.
@@ -360,7 +360,7 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
 - `jk artifact download` accepts `--pattern` globs (default `**/*`) using case-sensitive matching consistent with Go filepath globbing.
 - Duplicate artifact names across directories are all downloaded unless `--unique` is set (warn otherwise).
 - Preserve artifact-relative directory structure under the output directory unless `--flat` is supplied.
-- Copy or response-close errors leave the destination for that artifact untouched. Replacements use a new file; they preserve ordinary mode bits and require verifiable equivalent access controls. Read-only files, symlinks, non-regular files, linked files, and files with unsupported access metadata are refused. Linux requires a supported filesystem and no extended attributes (including POSIX ACLs or SELinux labels); macOS requires a cgo build, a local filesystem and no ACLs or extended attributes. Use `--output` with a new directory in those cases. This is not an inode or metadata backup, nor a guarantee of atomic replacement on non-Unix platforms.
+- Copy or response-close errors leave the destination for that artifact untouched. Replacements use a new file; they preserve ordinary mode bits and require verifiable equivalent access controls. Read-only files, symlinks, non-regular files, linked files, and files with unsupported access metadata are refused. Linux requires a supported filesystem and no extended attributes (including POSIX ACLs or SELinux labels); macOS requires a cgo build, a local filesystem and no ACLs or extended attributes other than `com.apple.provenance`, which macOS adds itself. Use `--output` with a new directory in those cases. This is not an inode or metadata backup, nor a guarantee of atomic replacement on non-Unix platforms.
 - Exit with code 3 when no artifacts match filters and `--allow-empty` is not set.
 
 ### 9.12 Error messaging standard

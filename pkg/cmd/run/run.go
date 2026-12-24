@@ -100,6 +100,7 @@ type queueExecutable struct {
 
 type runListOptions struct {
 	Limit         int
+	MaxScan       int // 0 selects the default bound
 	Cursor        string
 	Filters       []filter.Filter
 	Since         *time.Time
@@ -137,6 +138,9 @@ type runGroupAccumulator struct {
 const runListHeadroom = 50
 
 const runListMaxPageSize = 500
+
+// runListMaxScan bounds the builds that one filtered or grouped request reads.
+const runListMaxScan = 5000
 
 type selectionRequirement struct {
 	requiresParameters bool
@@ -478,6 +482,9 @@ func newRunListCmd(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls <jobPath>",
 		Short: "List recent runs",
+		Long: fmt.Sprintf(`List recent runs, newest first.
+
+With --filter, the job's history is searched until --limit matching runs are found. With --group-by, every matching run is counted and --limit only caps the listed items. Both stop at --since, at the end of the history, or after %d builds (--limit plus %d if that is larger). If that bound stopped the search, the output says how many builds were searched and gives a cursor for the older ones.`, runListMaxScan, runListHeadroom),
 		Example: `  # List recent runs for a job
 	jk run ls Helm.Chart.Deploy
 
@@ -573,9 +580,23 @@ func executeRunList(ctx context.Context, client *jenkins.Client, jobPath string,
 	requireParams := filter.RequiresParameters(opts.Filters) || selectionRequiresParameters(opts.SelectFields) || strings.HasPrefix(opts.GroupBy, "param.") || opts.WithMeta
 	requireCauses := filter.RequiresCauses(opts.Filters) || selectionRequiresCauses(opts.SelectFields) || strings.HasPrefix(opts.GroupBy, "cause.")
 
+	// Without a filter or group, one window past the limit is enough. Otherwise
+	// matches can be anywhere in the history, so page back up to the scan bound.
 	fetchLimit := opts.Limit + runListHeadroom
-	if fetchLimit < opts.Limit {
+	if fetchLimit < opts.Limit { // overflow
 		fetchLimit = opts.Limit
+	}
+	searchHistory := len(opts.Filters) > 0 || opts.GroupBy != ""
+	maxScan := opts.MaxScan
+	if maxScan <= 0 {
+		maxScan = fetchLimit
+		if searchHistory {
+			maxScan = max(fetchLimit, runListMaxScan)
+		}
+	}
+	var sinceMs int64
+	if opts.Since != nil {
+		sinceMs = opts.Since.UnixMilli()
 	}
 
 	var cutoff int64
@@ -591,10 +612,13 @@ func executeRunList(ctx context.Context, client *jenkins.Client, jobPath string,
 	}
 
 	path := fmt.Sprintf("/%s/api/json", jenkins.EncodeJobPath(jobPath))
-	var builds []runSummary
+	scan := newRunListScan(jobPath, opts, requireArtifacts, requireParams, requireCauses)
 	pageSize := min(fetchLimit, runListMaxPageSize)
-	var boundary int64
-	for offset := 0; len(builds) < fetchLimit; offset += pageSize - 1 {
+	var boundary, lastScanned int64
+	scanned := 0
+	complete := false
+scanning:
+	for offset := 0; ; {
 		query := buildRunListTree(offset, pageSize, requireArtifacts, requireParams, requireCauses)
 		req := client.NewRequest().SetQueryParam("tree", query)
 		if ctx != nil {
@@ -616,26 +640,46 @@ func executeRunList(ctx context.Context, client *jenkins.Client, jobPath string,
 			}
 			page = page[i+1:]
 		}
-		// Keep the same bounded candidate window, starting after the cursor
-		// rather than repeatedly filtering the newest builds.
 		for _, summary := range page {
 			if cutoff > 0 && summary.Number >= cutoff {
 				continue
 			}
-			builds = append(builds, summary)
-			if len(builds) == fetchLimit {
-				break
+			if sinceMs > 0 && summary.Timestamp < sinceMs {
+				complete = true
+				break scanning
 			}
+			if scanned == maxScan {
+				break scanning
+			}
+			scan.add(summary)
+			scanned++
+			lastScanned = summary.Number
 		}
 		if len(resp.Builds) < pageSize {
+			complete = true
+			break
+		}
+		if scanned == maxScan || (opts.GroupBy == "" && len(scan.matched) >= opts.Limit) {
 			break
 		}
 		boundary = resp.Builds[len(resp.Builds)-1].Number
+		offset += pageSize - 1
+		if searchHistory {
+			pageSize = min(pageSize*2, runListMaxPageSize)
+		}
 	}
 
-	out, _, err := processRunList(jobPath, opts, builds, requireArtifacts, requireParams, requireCauses)
-	if err != nil {
-		return out, err
+	// Groups count every scanned build, so only an unfinished scan continues.
+	nextCursor := ""
+	switch {
+	case opts.GroupBy == "" && scan.moreMatches:
+		nextCursor = encodeRunCursor(normalizeJobPath(jobPath), scan.matched[len(scan.matched)-1].Summary.Number)
+	case !complete:
+		nextCursor = encodeRunCursor(normalizeJobPath(jobPath), lastScanned)
+	}
+	out := assembleRunListOutput(jobPath, opts, scan.matched, scan.groups, scan.collector, nextCursor)
+	if !complete && (opts.GroupBy != "" || len(scan.matched) < opts.Limit) {
+		out.ScanStoppedAfter = scanned
 	}
 
 	// Prepend queued items if requested
@@ -650,6 +694,10 @@ func executeRunList(ctx context.Context, client *jenkins.Client, jobPath string,
 			// Re-apply limit to combined list (queued items + builds)
 			if len(out.Items) > opts.Limit {
 				out.Items = out.Items[:opts.Limit]
+
+				if opts.GroupBy != "" {
+					return out, nil
+				}
 
 				// Recompute cursor based on what's actually returned.
 				// Find the last build (Number > 0) in the truncated output.
@@ -673,7 +721,7 @@ func executeRunList(ctx context.Context, client *jenkins.Client, jobPath string,
 		}
 	}
 
-	return out, err
+	return out, nil
 }
 
 // queueListResponse matches the Jenkins queue API response structure
@@ -788,98 +836,67 @@ func buildRunListTree(offset, fetchLimit int, includeArtifacts, includeParameter
 	return fmt.Sprintf("allBuilds[%s]{%d,%d}", strings.Join(fields, ","), offset, offset+fetchLimit)
 }
 
-func processRunList(jobPath string, opts runListOptions, builds []runSummary, needArtifacts, needParams, needCauses bool) (runListOutput, []*runInspection, error) {
-	normalized := normalizeJobPath(jobPath)
-	sorted := make([]runSummary, len(builds))
-	copy(sorted, builds)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Number > sorted[j].Number
-	})
-
-	var cutoff int64
-	if strings.TrimSpace(opts.Cursor) != "" {
-		payload, err := decodeRunCursor(opts.Cursor)
-		if err != nil {
-			return runListOutput{}, nil, err
-		}
-		if payload.JobPath != "" && payload.JobPath != normalized {
-			return runListOutput{}, nil, fmt.Errorf("cursor job path %q does not match %q", payload.JobPath, normalized)
-		}
-		cutoff = payload.Number
-	}
-
-	var sinceMs int64
-	if opts.Since != nil {
-		sinceMs = opts.Since.UnixMilli()
-	}
-
-	evalOpts := []filter.Option{}
-	if opts.AllowRegex {
-		evalOpts = append(evalOpts, filter.WithRegexMatching())
-	}
-
-	collector := newMetadataCollector(opts.WithMeta)
-	matched := make([]*runInspection, 0, minInt(opts.Limit, len(sorted)))
-	groups := make(map[string]*runGroupAccumulator)
-	moreMatches := false
-
-	for _, summary := range sorted {
-		if cutoff > 0 && summary.Number >= cutoff {
-			continue
-		}
-		if sinceMs > 0 && summary.Timestamp < sinceMs {
-			break
-		}
-
-		inspection := inspectRun(jobPath, summary, needParams, needCauses, needArtifacts)
-		if inspection == nil {
-			continue
-		}
-
-		if len(opts.Filters) > 0 && !filter.Evaluate(inspection.Context, opts.Filters, evalOpts...) {
-			continue
-		}
-
-		collector.observe(inspection)
-
-		if opts.GroupBy != "" {
-			groupValue := resolveGroupValue(inspection, opts.GroupBy)
-			acc, ok := groups[groupValue]
-			if !ok {
-				acc = &runGroupAccumulator{Value: groupValue}
-				groups[groupValue] = acc
-			}
-			acc.Count++
-			if acc.Last == nil || summary.Timestamp > acc.LastTimestamp {
-				acc.Last = inspection
-				acc.LastTimestamp = summary.Timestamp
-			}
-			if acc.First == nil || summary.Timestamp < acc.FirstTimestamp {
-				acc.First = inspection
-				acc.FirstTimestamp = summary.Timestamp
-			}
-		}
-
-		if len(matched) < opts.Limit {
-			matched = append(matched, inspection)
-		} else {
-			moreMatches = true
-		}
-	}
-
-	nextCursor := ""
-	if moreMatches && len(matched) > 0 {
-		nextCursor = encodeRunCursor(normalized, matched[len(matched)-1].Summary.Number)
-	}
-
-	return assembleRunListOutput(jobPath, opts, matched, groups, collector, nextCursor), matched, nil
+// runListScan collects the matches of a newest-first walk over builds.
+type runListScan struct {
+	jobPath       string
+	opts          runListOptions
+	needArtifacts bool
+	needParams    bool
+	needCauses    bool
+	evalOpts      []filter.Option
+	collector     *metadataCollector
+	groups        map[string]*runGroupAccumulator
+	matched       []*runInspection // at most opts.Limit
+	moreMatches   bool
 }
 
-func minInt(a, b int) int {
-	if a < b {
-		return a
+func newRunListScan(jobPath string, opts runListOptions, needArtifacts, needParams, needCauses bool) *runListScan {
+	scan := &runListScan{
+		jobPath:       jobPath,
+		opts:          opts,
+		needArtifacts: needArtifacts,
+		needParams:    needParams,
+		needCauses:    needCauses,
+		collector:     newMetadataCollector(opts.WithMeta),
+		groups:        make(map[string]*runGroupAccumulator),
 	}
-	return b
+	if opts.AllowRegex {
+		scan.evalOpts = append(scan.evalOpts, filter.WithRegexMatching())
+	}
+	return scan
+}
+
+func (s *runListScan) add(summary runSummary) {
+	inspection := inspectRun(s.jobPath, summary, s.needParams, s.needCauses, s.needArtifacts)
+	if len(s.opts.Filters) > 0 && !filter.Evaluate(inspection.Context, s.opts.Filters, s.evalOpts...) {
+		return
+	}
+
+	s.collector.observe(inspection)
+
+	if s.opts.GroupBy != "" {
+		groupValue := resolveGroupValue(inspection, s.opts.GroupBy)
+		acc, ok := s.groups[groupValue]
+		if !ok {
+			acc = &runGroupAccumulator{Value: groupValue}
+			s.groups[groupValue] = acc
+		}
+		acc.Count++
+		if acc.Last == nil || summary.Timestamp > acc.LastTimestamp {
+			acc.Last = inspection
+			acc.LastTimestamp = summary.Timestamp
+		}
+		if acc.First == nil || summary.Timestamp < acc.FirstTimestamp {
+			acc.First = inspection
+			acc.FirstTimestamp = summary.Timestamp
+		}
+	}
+
+	if len(s.matched) < s.opts.Limit {
+		s.matched = append(s.matched, inspection)
+	} else {
+		s.moreMatches = true
+	}
 }
 
 func inspectRun(jobPath string, summary runSummary, needParams, needCauses, needArtifacts bool) *runInspection {
@@ -1149,7 +1166,7 @@ func buildMetadataSuggestions(jobPath string, opts runListOptions) []string {
 func renderRunListHuman(cmd *cobra.Command, output runListOutput, opts runListOptions) error {
 	w := cmd.OutOrStdout()
 
-	if len(output.Items) == 0 && len(output.Groups) == 0 {
+	if len(output.Items) == 0 && len(output.Groups) == 0 && output.NextCursor == "" {
 		_, _ = fmt.Fprintln(w, "No runs found")
 		return nil
 	}
@@ -1210,6 +1227,9 @@ func renderRunListHuman(cmd *cobra.Command, output runListOutput, opts runListOp
 		}
 	}
 
+	if output.ScanStoppedAfter > 0 {
+		_, _ = fmt.Fprintf(w, "Searched %d builds; older builds were not searched\n", output.ScanStoppedAfter)
+	}
 	if output.NextCursor != "" {
 		_, _ = fmt.Fprintf(w, "Next cursor: %s\n", output.NextCursor)
 	}

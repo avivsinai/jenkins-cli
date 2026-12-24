@@ -170,6 +170,7 @@ func executeRunSearch(ctx context.Context, client *jenkins.Client, jobPaths []st
 
 		listOpts := runListOptions{
 			Limit:        opts.MaxScan,
+			MaxScan:      opts.MaxScan,
 			Filters:      opts.Filters,
 			Since:        opts.Since,
 			SelectFields: opts.SelectFields,

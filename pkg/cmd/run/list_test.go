@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/avivsinai/jenkins-cli/internal/config"
+	"github.com/avivsinai/jenkins-cli/internal/filter"
 	"github.com/avivsinai/jenkins-cli/internal/jenkins"
 )
 
@@ -148,4 +149,97 @@ func TestExecuteRunListChecksRangeBoundary(t *testing.T) {
 			require.NotEmpty(t, out.NextCursor)
 		})
 	}
+}
+
+func TestRunListScansHistoryForMatches(t *testing.T) {
+	failures, err := filter.Parse([]string{"result=FAILURE"})
+	require.NoError(t, err)
+	rangePattern := regexp.MustCompile(`\{(\d+),(\d+)\}$`)
+	// The oldest builds failed, so they are outside the first requested range.
+	serve := func(t *testing.T, total, failed int) (*jenkins.Client, *config.Config, *int) {
+		history := make([]runSummary, total)
+		for i := range history {
+			history[i] = runSummary{Number: int64(total - i), Result: "SUCCESS"}
+			if total-i <= failed {
+				history[i].Result = "FAILURE"
+			}
+		}
+		requests := 0
+		client, cfg := watchTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			requests++
+			match := rangePattern.FindStringSubmatch(r.URL.Query().Get("tree"))
+			if len(match) != 3 {
+				t.Errorf("missing tree range: %s", r.URL.RawQuery)
+				return
+			}
+			start, _ := strconv.Atoi(match[1])
+			end, _ := strconv.Atoi(match[2])
+			if err := json.NewEncoder(w).Encode(runListResponse{Builds: history[min(start, total):min(end, total)]}); err != nil {
+				t.Error(err)
+			}
+		})
+		return client, cfg, &requests
+	}
+
+	t.Run("filter fills the limit and cursors return every match once", func(t *testing.T) {
+		client, _, _ := serve(t, 300, 200)
+		cursor := ""
+		for next := int64(200); next > 0; next -= 20 {
+			out, err := executeRunList(context.Background(), client, "app", runListOptions{Limit: 20, Filters: failures, Cursor: cursor})
+			require.NoError(t, err)
+			require.Len(t, out.Items, 20, "matches older than the first range must be found")
+			for i, item := range out.Items {
+				require.Equal(t, next-int64(i), item.Number)
+			}
+			require.Equal(t, next == 20, out.NextCursor == "", "only the last page has no cursor")
+			cursor = out.NextCursor
+		}
+	})
+
+	t.Run("group-by counts the whole history", func(t *testing.T) {
+		client, _, _ := serve(t, 300, 200)
+		out, err := executeRunList(context.Background(), client, "app", runListOptions{Limit: 20, GroupBy: "result"})
+		require.NoError(t, err)
+		counts := map[string]int{}
+		for _, group := range out.Groups {
+			counts[group.Value] = group.Count
+		}
+		require.Equal(t, map[string]int{"SUCCESS": 100, "FAILURE": 200}, counts)
+		require.Empty(t, out.NextCursor, "a cursor would count builds twice")
+	})
+
+	t.Run("scan bound is reported and can be continued", func(t *testing.T) {
+		client, cfg, requests := serve(t, 5300, 1)
+		run := func(args ...string) string {
+			cmd, stdout, _ := newWatchTestCommand(client, cfg)
+			cmd.SetArgs(append([]string{"run", "ls", "app"}, args...))
+			require.NoError(t, cmd.Execute())
+			return stdout.String()
+		}
+		human := run("--filter", "result=FAILURE")
+		require.NotContains(t, human, "No runs found", "older builds were not searched")
+		require.Contains(t, human, "Searched 5000 builds")
+		require.Contains(t, human, "Next cursor: ")
+		require.LessOrEqual(t, *requests, 15)
+
+		var page struct {
+			Items            []runListItem `json:"items"`
+			NextCursor       string        `json:"nextCursor"`
+			ScanStoppedAfter int           `json:"scanStoppedAfter"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(run("--filter", "result=FAILURE", "--json")), &page))
+		require.NotNil(t, page.Items, "items must be present on an empty page")
+		require.Empty(t, page.Items)
+		require.Equal(t, 5000, page.ScanStoppedAfter)
+
+		grouped := run("--group-by", "result")
+		require.Contains(t, grouped, "SUCCESS\t5000\t")
+		require.Contains(t, grouped, "Searched 5000 builds")
+
+		out, err := executeRunList(context.Background(), client, "app", runListOptions{Limit: 20, Filters: failures, Cursor: page.NextCursor})
+		require.NoError(t, err)
+		require.Len(t, out.Items, 1)
+		require.Equal(t, int64(1), out.Items[0].Number)
+		require.Empty(t, out.NextCursor)
+	})
 }

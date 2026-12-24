@@ -14,11 +14,14 @@ import (
 )
 
 type runListOutput struct {
-	SchemaVersion string           `json:"schemaVersion"`
-	Items         []runListItem    `json:"items,omitempty"`
-	Groups        []runListGroup   `json:"groups,omitempty"`
-	NextCursor    string           `json:"nextCursor,omitempty"`
-	Metadata      *runListMetadata `json:"metadata,omitempty"`
+	SchemaVersion string         `json:"schemaVersion"`
+	Items         []runListItem  `json:"items"`
+	Groups        []runListGroup `json:"groups,omitempty"`
+	NextCursor    string         `json:"nextCursor,omitempty"`
+	// ScanStoppedAfter is the number of builds searched when the scan bound
+	// ended the search before its result was complete.
+	ScanStoppedAfter int              `json:"scanStoppedAfter,omitempty"`
+	Metadata         *runListMetadata `json:"metadata,omitempty"`
 }
 
 type runSearchOutput struct {

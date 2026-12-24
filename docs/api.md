@@ -8,7 +8,7 @@ This document is normative for the Jenkins CLI (`jk`) JSON output modes and the 
 - All timestamps use RFC3339 (`2006-01-02T15:04:05Z07:00`) in UTC unless otherwise noted.
 - Optional fields are omitted when empty (`omitempty`); arrays default to `[]`.
 - Enumerations are uppercase strings (e.g., `SUCCESS`, `FAILURE`).
-- Cursor-based pagination objects follow `{ "items": [...], "nextCursor": "<opaque>" }`. Absent `nextCursor` means the end of the collection.
+- Cursor-based pagination objects follow `{ "items": [...], "nextCursor": "<opaque>" }`. Absent `nextCursor` means the end of the collection. A page can be empty and still have a `nextCursor`.
 
 ## 2. Runs
 
@@ -133,7 +133,9 @@ types retain legacy selection, while revision lookup failures are errors.
 }
 ```
 
-`groups` is omitted when no aggregation is requested, and `metadata` is present only when `--with-meta` is supplied.
+`groups` is omitted when no aggregation is requested, and `metadata` is present only when `--with-meta` is supplied. `items` is always present and can be empty.
+
+With `--filter`, the CLI searches back through the history until `--limit` matching runs are found. With `--group-by`, `groups` counts every matching run and `--limit` only caps `items`. Both stop at `--since`, at the end of the history, or after 5000 builds (`--limit` plus 50 if that is larger). If that bound stopped the search, `scanStoppedAfter` holds the number of builds searched and `nextCursor` continues with the older builds. With `--group-by`, `nextCursor` is present only in that case, and the next page counts only the older builds. To page through the runs themselves, omit `--group-by`.
 
 ### 2.3 Run search (`jk search --json`, `jk run search --json`)
 ```json
@@ -483,7 +485,7 @@ No `jk` command consumes this stream yet; the CLI only probes `/sse-gateway/stat
 
 - Cursors are opaque URL-safe base64 strings produced by the server; clients cannot introspect them.
 - Requests accept `cursor=<value>` and `limit=<n>`. Servers may ignore `limit` in favor of their own defaults but must not return more than requested.
-- When `nextCursor` is omitted or `null`, the collection is exhausted. Pass the value back verbatim with `--cursor <value>`.
+- When `nextCursor` is omitted or `null`, the collection is exhausted. When it is present, older entries can exist even if the page is short or empty. Pass the value back verbatim with `--cursor <value>`.
 
 ## 9. Enumerations
 

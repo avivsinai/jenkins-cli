@@ -5,12 +5,17 @@ package artifact
 import (
 	"errors"
 	"os"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
 const artifactCanVerifyReplacementAccess = true
+
+// macOS records which app wrote a file in this attribute, also on files that
+// jk itself downloaded. It is not an access control.
+const macOSProvenanceAttr = "com.apple.provenance"
 
 func openArtifactForWrite(path string) (*os.File, error) {
 	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -35,12 +40,22 @@ func verifyArtifactAccess(original, staged *os.File) error {
 		if err := verifyArtifactFileSystem(file); err != nil {
 			return err
 		}
-		n, err := unix.Flistxattr(int(file.Fd()), nil)
+		size, err := unix.Flistxattr(int(file.Fd()), nil)
 		if err != nil {
 			return err
 		}
-		if n != 0 {
-			return errors.New("file has extended attributes or ACLs")
+		if size == 0 {
+			continue
+		}
+		names := make([]byte, size)
+		size, err = unix.Flistxattr(int(file.Fd()), names)
+		if err != nil {
+			return err
+		}
+		for name := range strings.SplitSeq(strings.TrimSuffix(string(names[:size]), "\x00"), "\x00") {
+			if name != macOSProvenanceAttr {
+				return errors.New("file has extended attributes or ACLs")
+			}
 		}
 	}
 	if owners[0] != owners[1] {

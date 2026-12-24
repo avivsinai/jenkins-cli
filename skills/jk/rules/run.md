@@ -52,7 +52,9 @@ jk run cancel <jobPath> <buildNumber> [flags]
 
 ## jk run ls
 
-List recent runs
+List recent runs, newest first.
+
+With --filter, the job's history is searched until --limit matching runs are found. With --group-by, every matching run is counted and --limit only caps the listed items. Both stop at --since, at the end of the history, or after 5000 builds (--limit plus 50 if that is larger). If that bound stopped the search, the output says how many builds were searched and gives a cursor for the older ones.
 
 ### Usage
 

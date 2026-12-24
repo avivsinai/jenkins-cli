@@ -151,6 +151,8 @@ before submitting again. Read retries and one authentication/crumb refresh after
 a 401/403 response remain enabled.
 
 For older runs, pass `nextCursor` from `jk run ls --json` back with `--cursor`.
+`--filter` and `--group-by` search up to 5000 builds per command. If that bound
+stops the search, the output says so and gives a cursor for the older builds.
 If Jenkins history changes during a page request and the command reports an
 error, retry with the same cursor.
 

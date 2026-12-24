@@ -231,6 +231,8 @@ Options:
 - `--with-meta` — Include metadata in JSON output
 - `--regex` — Enable regex matching for filters
 
+`--filter` and `--group-by` search up to 5000 builds per command. `scanStoppedAfter` in JSON means that bound stopped the search: "none found" and group counts then cover only the searched builds. Continue with `--cursor <nextCursor>`.
+
 ### Search
 
 ```bash
