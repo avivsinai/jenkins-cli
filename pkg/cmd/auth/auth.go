@@ -148,6 +148,10 @@ func runAuthLogin(cmd *cobra.Command, cfg *config.Config, opts *authLoginOptions
 	}
 	prevActive := cfg.Active
 	prevToken, prevTokenErr := store.Get(key)
+	if errors.Is(prevTokenErr, secret.ErrTimeout) {
+		// The previous token can exist; without it a failed login could not be undone.
+		return fmt.Errorf("read the previous token: %w", prevTokenErr)
+	}
 	hadToken := prevTokenErr == nil
 
 	newCtx := &config.Context{

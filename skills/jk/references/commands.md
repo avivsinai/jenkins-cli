@@ -515,6 +515,7 @@ All commands support:
 - `JK_QUIET` — Equivalent to `--quiet` (any value enables)
 - `JK_ALLOW_INSECURE_STORE=1` — Equivalent to `--allow-insecure-store` (encrypted file backend instead of the OS keyring)
 - `JK_KEYRING_PASSPHRASE` — Passphrase for the encrypted file backend, for noninteractive use (`KEYRING_FILE_PASSWORD`/`KEYRING_PASSWORD` also accepted)
+- `JK_KEYRING_TIMEOUT` — Longest wait for the OS keyring (Go duration; default `60s`, or `3s` when nobody can answer a prompt)
 - `KEYRING_BACKEND` — Explicit keyring backend override (advanced)
 
 ## Exit Codes

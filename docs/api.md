@@ -444,6 +444,7 @@ The sample below is the planned plugin payload. Today `jk cred create-secret` po
   },
   "environmentVariables": {
     "JK_CONTEXT": "Override the active Jenkins context (same as --context/-c flag)",
+    "JK_KEYRING_TIMEOUT": "Longest wait for the OS keyring (positive Go duration, default 60s, or 3s if nobody can answer a prompt)",
     "JK_TIMEOUT": "Timeout per non-streaming Jenkins request (positive Go duration, default 30s)",
     "JK_TOKEN": "Use an API token from the environment without opening the secret store",
     "JK_URL": "Controller URL for an ephemeral context (requires JK_USER and JK_TOKEN)",

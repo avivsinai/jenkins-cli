@@ -183,6 +183,7 @@ lookup failures are errors rather than silently selecting a library checkout.
 - Proxy configuration precedence is `flag (--proxy) > environment (HTTPS_PROXY/HTTP_PROXY/NO_PROXY) > context config`. CLI also honors custom CA bundles via `--ca-file` and `JK_CA_FILE`.
 - The crumb is cached in memory for the life of the process; nothing is cached on disk.
 - Context resolution precedence is `--context` > `JK_CONTEXT` > active config (`SetActive`). An empty `JK_CONTEXT` must be treated as unset so automation can clear it without mutating local config.
+- Each OS keyring operation, including the wait for the lock that serializes macOS Keychain access between `jk` processes, ends with an error after 60 seconds, or after 3 seconds without a terminal in a CI, SSH or display-less session. `JK_KEYRING_TIMEOUT` (positive Go duration) overrides the limit. The encrypted file store uses neither the lock nor the limit; without a passphrase and a terminal it fails at once.
 - `JK_TIMEOUT` sets the per-request timeout for non-streaming requests (positive Go duration, default `30s`). Timeouts are not retried.
 - A nonempty `JK_TOKEN` overrides the selected context's stored token and bypasses secret-store opening entirely. Empty or whitespace-only `JK_TOKEN`, `JK_URL` and `JK_USER` values are treated as unset. With no selected context, a complete `JK_URL`/`JK_USER`/`JK_TOKEN` tuple supplies an ephemeral in-memory context. If URL or user is supplied, the entire tuple is required; with a selected stored context, URL and user must match it. An explicit missing context remains an error. `JK_URL` must be HTTP(S), without userinfo, query or fragment. Neither environment credentials nor the ephemeral context are persisted. `auth status` reports `Credential source: environment` (or `stored`) without printing the token. `auth login` and `auth logout` require these three variables to be unset before changing stored credentials.
 
@@ -314,7 +315,7 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
 - Human-readable output lists parameters with type/required status (`frequency≈1`), default value when safe, highlighted secrecy, and representative sample values.
 
 #### 9.7.3 Cross-job search (`jk search`, `jk run search`)
-- `jk search` (alias: `jk run search`) traverses folders (default depth 5) and aggregates matching runs across jobs without requiring the companion plugin.
+- `jk search` (alias: `jk run search`) traverses folders (default depth 5) and aggregates matching runs across jobs without requiring the companion plugin. One nested `tree` request lists all folders; if it fails or times out (`JK_TIMEOUT`), `jk` lists the folders one by one. Builds are then requested from up to 8 jobs at a time.
 - Flags mirror `run ls`: `--filter`, `--since`, `--select`, plus:
   - `--folder` to anchor discovery.
   - `--job-glob` (doublestar) to limit jobs by name/path.

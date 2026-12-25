@@ -2,6 +2,8 @@
 
 package secret
 
-func withKeychainLock(fn func() error) error {
-	return fn()
+import "context"
+
+func lockKeychain(context.Context) (unlock func(), err error) {
+	return func() {}, nil
 }
