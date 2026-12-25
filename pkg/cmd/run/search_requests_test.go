@@ -149,7 +149,7 @@ func TestRunSearchFindsJobsWithOneListRequest(t *testing.T) {
 				cmd.SetArgs(append([]string{"run", "search", "--json"}, tt.args...))
 				require.NoError(t, cmd.Execute())
 				var out runSearchOutput
-				require.NoError(t, json.Unmarshal([]byte(stdout.String()), &out))
+				require.NoError(t, json.Unmarshal(stdout.Bytes(), &out))
 				var paths []string
 				for _, item := range out.Items {
 					paths = append(paths, item.JobPath)
@@ -200,7 +200,7 @@ func TestRunSearchAsksForTheBuildsItNeeds(t *testing.T) {
 			cmd.SetArgs(append([]string{"run", "search", "--json"}, tt.args...))
 			require.NoError(t, cmd.Execute())
 			var out runSearchOutput
-			require.NoError(t, json.Unmarshal([]byte(stdout.String()), &out))
+			require.NoError(t, json.Unmarshal(stdout.Bytes(), &out))
 			var numbers []int64
 			for _, item := range out.Items {
 				numbers = append(numbers, item.Number)
