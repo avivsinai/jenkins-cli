@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.0.54] - 2026-12-25
 ### Fixed
 - `jk run start --follow` and `jk run rerun --follow` print the log to its end before they report the result. The last lines of a failed build are no longer lost, and `still running` lines no longer appear inside the log.
 - `--follow`, `--wait` and `jk run watch` keep waiting through up to five consecutive 5xx replies instead of failing on the first one.
@@ -24,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jk run view --result` no longer downloads the test report.
 - The configuration setting `preferences.max_concurrency` is removed, because it had no effect. A file that contains it still loads.
 - `jk artifact download` can replace a file on macOS that has only the `com.apple.provenance` attribute, which macOS adds to files that `jk` downloaded.
+
 
 ## [0.0.53] - 2026-12-15
 ### Fixed
