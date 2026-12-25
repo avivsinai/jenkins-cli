@@ -7,6 +7,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/avivsinai/jenkins-cli/internal/filter"
 	"github.com/avivsinai/jenkins-cli/internal/jenkins"
+	jklog "github.com/avivsinai/jenkins-cli/internal/log"
 	"github.com/avivsinai/jenkins-cli/pkg/cmd/shared"
 	"github.com/avivsinai/jenkins-cli/pkg/cmdutil"
 )
@@ -22,6 +25,7 @@ const (
 	defaultSearchLimit   = 10
 	defaultSearchMaxScan = 500
 	maxJobDiscoveryDepth = 5
+	searchParallelism    = 8
 )
 
 type runSearchOptions struct {
@@ -37,8 +41,9 @@ type runSearchOptions struct {
 }
 
 type jobListEntry struct {
-	Name  string `json:"name"`
-	Class string `json:"_class"`
+	Name  string         `json:"name"`
+	Class string         `json:"_class"`
+	Jobs  []jobListEntry `json:"jobs"` // nil if the reply did not list them
 }
 
 type jobListPayload struct {
@@ -114,7 +119,7 @@ The result is a list of runs, newest first, not a list of jobs. A job without ru
 			}
 
 			normalizedFolder := normalizeJobPath(folder)
-			jobPaths, err := discoverJobs(cmd.Context(), client, normalizedFolder, jobGlob, maxJobDiscoveryDepth)
+			jobPaths, err := discoverJobs(cmd.Context(), client, normalizedFolder, jobGlob, true)
 			if err != nil {
 				return err
 			}
@@ -164,34 +169,52 @@ The result is a list of runs, newest first, not a list of jobs. A job without ru
 }
 
 func executeRunSearch(ctx context.Context, client *jenkins.Client, jobPaths []string, opts runSearchOptions) (runSearchOutput, error) {
+	// Only the newest --limit matches of a job can be in the result.
+	listOpts := runListOptions{
+		Limit:        opts.Limit,
+		MaxScan:      opts.MaxScan,
+		Filters:      opts.Filters,
+		Since:        opts.Since,
+		SelectFields: opts.SelectFields,
+		AllowRegex:   opts.AllowRegex,
+	}
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	outputs := make([]runListOutput, len(jobPaths))
+	var next atomic.Int64
+	var workers sync.WaitGroup
+	for range min(searchParallelism, len(jobPaths)) {
+		workers.Go(func() {
+			for ctx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(jobPaths) {
+					return
+				}
+				out, err := executeRunList(ctx, client, jobPaths[i], listOpts)
+				if err != nil {
+					cancel(err)
+					return
+				}
+				outputs[i] = out
+			}
+		})
+	}
+	workers.Wait()
+	if ctx.Err() != nil {
+		return runSearchOutput{}, context.Cause(ctx)
+	}
+
 	items := make([]runSearchItem, 0, opts.Limit)
 	scanStoppedAfter := 0
-	for _, jobPath := range jobPaths {
-		if ctx != nil && ctx.Err() != nil {
-			return runSearchOutput{}, ctx.Err()
-		}
-
-		listOpts := runListOptions{
-			Limit:        opts.MaxScan,
-			MaxScan:      opts.MaxScan,
-			Filters:      opts.Filters,
-			Since:        opts.Since,
-			SelectFields: opts.SelectFields,
-			AllowRegex:   opts.AllowRegex,
-		}
-
-		out, err := executeRunList(ctx, client, jobPath, listOpts)
-		if err != nil {
-			return runSearchOutput{}, err
-		}
-
+	for i, out := range outputs {
 		// Older builds matter only while this job alone cannot fill the result.
 		if out.NextCursor != "" && len(out.Items) < opts.Limit {
 			scanStoppedAfter = opts.MaxScan
 		}
 
 		for _, item := range out.Items {
-			items = append(items, buildRunSearchItem(jobPath, item))
+			items = append(items, buildRunSearchItem(jobPaths[i], item))
 		}
 	}
 
@@ -213,88 +236,72 @@ func executeRunSearch(ctx context.Context, client *jenkins.Client, jobPaths []st
 	return runSearchOutput{SchemaVersion: "1.0", Items: items, ScanStoppedAfter: scanStoppedAfter, Metadata: metadata}, nil
 }
 
-func discoverJobs(ctx context.Context, client *jenkins.Client, folderPath, jobGlob string, maxDepth int) ([]string, error) {
-	visited := make(map[string]struct{})
-	results := make([]string, 0)
+// discoverJobs returns the sorted paths of the jobs below folderPath that match
+// jobGlob. One nested request lists all folders. With mayWalk, folders that the
+// server did not list in that reply are requested one by one.
+func discoverJobs(ctx context.Context, client *jenkins.Client, folderPath, jobGlob string, mayWalk bool) ([]string, error) {
+	const flatTree = "jobs[name,_class]"
+	nestedTree := flatTree
+	// The extra level holds the branches of a project in the deepest folder.
+	for range maxJobDiscoveryDepth + 1 {
+		nestedTree = "jobs[name,_class," + nestedTree + "]"
+	}
 
-	var walk func(path string, depth int) error
-
-	walk = func(current string, depth int) error {
-		if ctx != nil && ctx.Err() != nil {
-			return ctx.Err()
+	jobs, found, err := listJobs(ctx, client, folderPath, nestedTree)
+	if err != nil && mayWalk && ctx.Err() == nil {
+		jklog.L().Debug().Err(err).Msg("nested job list failed; listing folders one by one")
+		jobs, found, err = listJobs(ctx, client, folderPath, flatTree)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		if matchJobGlob(jobGlob, folderPath, folderPath) {
+			return []string{folderPath}, nil
 		}
-		if depth > maxDepth {
-			return nil
-		}
+		return nil, nil
+	}
 
-		encoded := "/api/json"
-		if current != "" {
-			encoded = fmt.Sprintf("/%s/api/json", jenkins.EncodeJobPath(current))
-		}
-
-		var payload jobListPayload
-		resp, err := client.DoRaw(client.NewRequest().SetContext(ctx).SetQueryParam("tree", "jobs[name,_class]"), http.MethodGet, encoded, &payload)
-		if err != nil {
-			return err
-		}
-
-		status := resp.StatusCode()
-		if status == http.StatusNotFound && current != "" {
-			if matchJobGlob(jobGlob, folderPath, current) {
-				if _, ok := visited[current]; !ok {
-					visited[current] = struct{}{}
-					results = append(results, current)
-				}
-			}
-			return nil
-		}
-		if status >= 400 {
-			return fmt.Errorf("list jobs for %s: %s", current, resp.Status())
-		}
-
-		for _, job := range payload.Jobs {
-			childPath := joinJobPath(current, job.Name)
-
-			// Check if this job matches the glob BEFORE deciding how to handle it
-			matches := matchJobGlob(jobGlob, folderPath, childPath)
-
-			// Handle multibranch projects specially
-			if isMultibranchClass(job.Class) {
+	var results []string
+	var walk func(parent string, jobs []jobListEntry, depth int) error
+	walk = func(parent string, jobs []jobListEntry, depth int) error {
+		for _, job := range jobs {
+			jobPath := joinJobPath(parent, job.Name)
+			matches := matchJobGlob(jobGlob, folderPath, jobPath)
+			if !isContainerClass(job.Class) {
 				if matches {
-					// Matched multibranch: add ALL its branches (don't filter children)
-					if err := walkAndAddAllBranches(ctx, client, childPath, &results, visited); err != nil {
-						return err
-					}
-				} else {
-					// Multibranch didn't match: recurse normally (children might match)
-					if err := walk(childPath, depth+1); err != nil {
-						return err
-					}
+					results = append(results, jobPath)
 				}
 				continue
 			}
 
-			// Handle regular folders: recurse into them
-			if isFolderClass(job.Class) {
-				if err := walk(childPath, depth+1); err != nil {
+			// A matched multibranch project gives all its branches.
+			allBranches := matches && isMultibranchClass(job.Class)
+			if !allBranches && depth == maxJobDiscoveryDepth {
+				continue
+			}
+			children := job.Jobs
+			if children == nil && mayWalk {
+				var err error
+				if children, _, err = listJobs(ctx, client, jobPath, flatTree); err != nil {
+					return err
+				}
+			}
+			if !allBranches {
+				if err := walk(jobPath, children, depth+1); err != nil {
 					return err
 				}
 				continue
 			}
-
-			// Regular job: add if it matches
-			if matches {
-				if _, ok := visited[childPath]; !ok {
-					visited[childPath] = struct{}{}
-					results = append(results, childPath)
+			for _, branch := range children {
+				if !isContainerClass(branch.Class) {
+					results = append(results, joinJobPath(jobPath, branch.Name))
 				}
 			}
 		}
-
 		return nil
 	}
-
-	if err := walk(folderPath, 0); err != nil {
+	if err := walk(folderPath, jobs, 0); err != nil {
 		return nil, err
 	}
 
@@ -302,49 +309,33 @@ func discoverJobs(ctx context.Context, client *jenkins.Client, folderPath, jobGl
 	return results, nil
 }
 
+// listJobs requests the jobs of one folder, or of the controller for an empty
+// path. found is false if the folder does not exist.
+func listJobs(ctx context.Context, client *jenkins.Client, folderPath, tree string) (jobs []jobListEntry, found bool, err error) {
+	endpoint := "/api/json"
+	if folderPath != "" {
+		endpoint = fmt.Sprintf("/%s/api/json", jenkins.EncodeJobPath(folderPath))
+	}
+
+	var payload jobListPayload
+	resp, err := client.DoRaw(client.NewRequest().SetContext(ctx).SetQueryParam("tree", tree), http.MethodGet, endpoint, &payload)
+	if err != nil {
+		return nil, false, err
+	}
+	if resp.StatusCode() == http.StatusNotFound && folderPath != "" {
+		return nil, false, nil
+	}
+	if resp.StatusCode() >= 400 {
+		return nil, false, fmt.Errorf("list jobs for %s: %s", folderPath, resp.Status())
+	}
+	return payload.Jobs, true, nil
+}
+
 func joinJobPath(parent, child string) string {
 	if parent == "" {
 		return child
 	}
 	return fmt.Sprintf("%s/%s", parent, child)
-}
-
-func walkAndAddAllBranches(ctx context.Context, client *jenkins.Client, multibranchPath string, results *[]string, visited map[string]struct{}) error {
-	// Fetch branches of matched multibranch project
-	encoded := fmt.Sprintf("/%s/api/json", jenkins.EncodeJobPath(multibranchPath))
-	tree := "jobs[name,_class]"
-
-	var payload jobListPayload
-	resp, err := client.DoRaw(
-		client.NewRequest().
-			SetContext(ctx).
-			SetQueryParam("tree", tree),
-		http.MethodGet,
-		encoded,
-		&payload,
-	)
-	if err != nil {
-		return err
-	}
-
-	// Propagate HTTP errors (permission denied, server errors, etc.)
-	if resp.StatusCode() >= 400 {
-		return fmt.Errorf("list branches for %s: %s", multibranchPath, resp.Status())
-	}
-
-	// Add all branches without glob filtering (user matched parent project)
-	for _, branch := range payload.Jobs {
-		branchPath := joinJobPath(multibranchPath, branch.Name)
-		// Only add actual branches (not nested folders)
-		if !isFolderClass(branch.Class) && !isMultibranchClass(branch.Class) {
-			if _, ok := visited[branchPath]; !ok {
-				visited[branchPath] = struct{}{}
-				*results = append(*results, branchPath)
-			}
-		}
-	}
-
-	return nil
 }
 
 func isMultibranchClass(className string) bool {
@@ -355,6 +346,10 @@ func isFolderClass(className string) bool {
 	className = strings.ToLower(className)
 	// Check for folder-like classes, but exclude multibranch (handled separately)
 	return strings.Contains(className, "folder") && !strings.Contains(className, "multibranch")
+}
+
+func isContainerClass(className string) bool {
+	return isFolderClass(className) || isMultibranchClass(className)
 }
 
 func matchJobGlob(glob, folder, jobPath string) bool {

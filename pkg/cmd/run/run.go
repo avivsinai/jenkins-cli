@@ -100,7 +100,7 @@ type queueExecutable struct {
 
 type runListOptions struct {
 	Limit         int
-	MaxScan       int // 0 selects the default bound
+	MaxScan       int // set by run search, which has no cursor; 0 selects the default bound
 	Cursor        string
 	Filters       []filter.Filter
 	Since         *time.Time
@@ -614,6 +614,14 @@ func executeRunList(ctx context.Context, client *jenkins.Client, jobPath string,
 	path := fmt.Sprintf("/%s/api/json", jenkins.EncodeJobPath(jobPath))
 	scan := newRunListScan(jobPath, opts, requireArtifacts, requireParams, requireCauses)
 	pageSize := min(fetchLimit, runListMaxPageSize)
+	if opts.MaxScan > 0 {
+		if !searchHistory {
+			pageSize = min(opts.Limit, runListMaxPageSize)
+		}
+		if maxScan < pageSize {
+			pageSize = maxScan + 1 // the extra build shows that the scan left older ones
+		}
+	}
 	var boundary, lastScanned int64
 	scanned := 0
 	complete := false
@@ -664,7 +672,12 @@ scanning:
 		}
 		boundary = resp.Builds[len(resp.Builds)-1].Number
 		offset += pageSize - 1
-		if searchHistory {
+		switch {
+		case opts.MaxScan > 0:
+			// Ask for the rest of the scan at once. The headroom covers builds
+			// that start between the two requests.
+			pageSize = min(min(maxScan-scanned, runListMaxPageSize)+runListHeadroom, runListMaxPageSize)
+		case searchHistory:
 			pageSize = min(pageSize*2, runListMaxPageSize)
 		}
 	}
@@ -1889,10 +1902,14 @@ func resolveJobPath(cmd *cobra.Command, client *jenkins.Client, jobPath string, 
 		ctx = context.Background()
 	}
 
-	// Discover all jobs
-	allJobs, err := discoverJobs(ctx, client, "", "", maxJobDiscoveryDepth)
+	// Suggestions are worth one request. Only --fuzzy needs the job list so much
+	// that it may request every folder.
+	allJobs, err := discoverJobs(ctx, client, "", "", fuzzy)
 	if err != nil {
-		return "", fmt.Errorf("failed to search for similar jobs: %w", err)
+		if fuzzy || ctx.Err() != nil {
+			return "", fmt.Errorf("failed to search for similar jobs: %w", err)
+		}
+		jklog.L().Debug().Err(err).Msg("no suggestions: job list failed")
 	}
 
 	// Perform fuzzy search

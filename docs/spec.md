@@ -314,7 +314,7 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
 - Human-readable output lists parameters with type/required status (`frequency≈1`), default value when safe, highlighted secrecy, and representative sample values.
 
 #### 9.7.3 Cross-job search (`jk search`, `jk run search`)
-- `jk search` (alias: `jk run search`) traverses folders (default depth 5) and aggregates matching runs across jobs without requiring the companion plugin.
+- `jk search` (alias: `jk run search`) traverses folders (default depth 5) and aggregates matching runs across jobs without requiring the companion plugin. One nested `tree` request lists all folders; if it fails, `jk` lists the folders one by one. Builds are then requested from up to 8 jobs at a time.
 - Flags mirror `run ls`: `--filter`, `--since`, `--select`, plus:
   - `--folder` to anchor discovery.
   - `--job-glob` (doublestar) to limit jobs by name/path.

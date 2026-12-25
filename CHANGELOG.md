@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jk run ls --json` always includes `items`, also when no run matches.
 - `jk search` searches at most `--max-scan` builds per job, as documented, instead of up to 50 more.
 - `jk search` no longer prints `No matching runs found` when `--max-scan` stopped the search. It says that older builds were not searched (`scanStoppedAfter` in JSON). The help and the docs now say that it lists runs, not jobs.
+- `jk search` lists the jobs in all folders with one request instead of one request per folder, asks each job only for the builds that the result needs, and reads up to 8 jobs at a time. If the controller refuses the single request, `jk` lists the folders one by one as before.
+- `jk run start` with a mistyped job name no longer lists every folder one by one before it reports that the job was not found. Only `--fuzzy` can still do that, when the controller refuses the single request.
 - Commands no longer request `/jk/api/status`, `/sse-gateway/stats` and `/prometheus` before their own request. No command used the answers.
 - `jk run view --result` no longer downloads the test report.
 - `jk artifact download` can replace a file on macOS that has only the `com.apple.provenance` attribute, which macOS adds to files that `jk` downloaded.
