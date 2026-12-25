@@ -70,7 +70,7 @@ func TestExecuteRunListPagesThroughHistory(t *testing.T) {
 			t.Setenv("JK_TOKEN", "test-token")
 			cfg := &config.Config{}
 			cfg.SetContext("test", &config.Context{URL: server.URL, Username: "test"})
-			client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
+			client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithDisableWarn(true))
 			require.NoError(t, err)
 
 			cursor := ""

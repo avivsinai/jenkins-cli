@@ -95,7 +95,7 @@ func TestEnvironmentTokenBypassesUnusableKeyringWithoutWrites(t *testing.T) {
 				cfg.SetContext("prod", &config.Context{URL: server.URL, Username: "alice"})
 				require.NoError(t, cfg.SetActive("prod"))
 			}
-			client, err := NewClient(context.Background(), cfg, "", WithSkipCapabilityProbe(), WithDisableWarn(true))
+			client, err := NewClient(context.Background(), cfg, "", WithDisableWarn(true))
 			require.NoError(t, err)
 			_, err = client.Do(client.NewRequest(), http.MethodGet, "/check", nil)
 			require.NoError(t, err)

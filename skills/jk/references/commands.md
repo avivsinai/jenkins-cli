@@ -66,11 +66,11 @@ Environment: `JK_CONTEXT` overrides active context.
 
 ## Search Commands
 
-Cross-job discovery across folders:
+Search runs across jobs and folders. The result lists runs, newest first, not jobs: a job without runs does not appear, and one busy job can fill `--limit`. `jk job ls [folder]` lists the jobs in one folder.
 
 ```bash
-# Search by job name pattern
-jk search --job-glob '*deploy*'
+# Find job paths by name, from the newest run of each job
+jk search --job-glob '*deploy*' --max-scan 1 --limit 100
 
 # Search in specific folder
 jk search --folder team/services --job-glob '*api*'
@@ -97,7 +97,7 @@ Options:
 - `--filter key[op]value` — Filter runs (repeatable)
 - `--since <duration>` — Time bound (e.g., `72h`, `7d`)
 - `--limit <n>` — Max results (default: 10)
-- `--max-scan <n>` — Max runs to inspect per job (default: 500)
+- `--max-scan <n>` — Max runs to inspect per job (default: 500). `scanStoppedAfter` in JSON means this bound stopped the search: "none found" then covers only the searched builds. Raise `--max-scan` to search older ones.
 - `--select field1,field2` — Project additional fields
 - `--regex` — Enable regex matching for filters
 

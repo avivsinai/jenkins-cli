@@ -234,8 +234,7 @@ var errFrontDoorRejected = errors.New("rejected before reaching Jenkins")
 func verifyLogin(cmd *cobra.Command, cfg *config.Config, contextName string) (*jenkins.WhoAmI, error) {
 	ctx := cmd.Context()
 
-	client, err := jenkins.NewClient(ctx, cfg, contextName,
-		jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
+	client, err := jenkins.NewClient(ctx, cfg, contextName, jenkins.WithDisableWarn(true))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errVerifyInconclusive, err)
 	}

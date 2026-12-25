@@ -48,7 +48,7 @@ func watchTestClient(t *testing.T, handler http.HandlerFunc) (*jenkins.Client, *
 	cfg := &config.Config{}
 	cfg.SetContext("test", &config.Context{URL: server.URL, Username: "test", AllowInsecureStore: true})
 	require.NoError(t, cfg.SetActive("test"))
-	client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
+	client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithDisableWarn(true))
 	require.NoError(t, err)
 	return client, cfg
 }

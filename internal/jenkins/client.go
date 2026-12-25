@@ -19,19 +19,15 @@ import (
 
 	"github.com/avivsinai/jenkins-cli/internal/build"
 	"github.com/avivsinai/jenkins-cli/internal/config"
-	"github.com/avivsinai/jenkins-cli/internal/log"
 	"github.com/avivsinai/jenkins-cli/internal/secret"
 )
 
 const (
-	crumbEndpoint      = "/crumbIssuer/api/json"
-	eventsProbePath    = "/sse-gateway/stats"
-	prometheusProbe    = "/prometheus"
-	defaultUserAgent   = "jk"
-	headerJKClient     = "X-JK-Client"
-	headerJKFeatures   = "X-JK-Features"
-	defaultFeatures    = "core"
-	capabilityCacheTTL = time.Minute
+	crumbEndpoint    = "/crumbIssuer/api/json"
+	defaultUserAgent = "jk"
+	headerJKClient   = "X-JK-Client"
+	headerJKFeatures = "X-JK-Features"
+	defaultFeatures  = "core"
 )
 
 // Client provides authenticated communication with Jenkins.
@@ -40,22 +36,9 @@ type Client struct {
 	restyStream      *resty.Client
 	contextName      string
 	ctxConfig        *config.Context
-	capabilities     Capabilities
-	capMu            sync.RWMutex
-	lastCapProbe     time.Time
 	crumb            *crumbValue
 	crumbMu          sync.Mutex
 	crumbUnsupported bool
-	skipCapProbe     bool
-}
-
-// Capabilities captures Jenkins feature detection results.
-type Capabilities struct {
-	RunsFacade       bool
-	CredentialFacade bool
-	Events           bool
-	Prometheus       bool
-	SSEGateway       bool
 }
 
 type crumbValue struct {
@@ -66,13 +49,6 @@ type crumbValue struct {
 type crumbResponse struct {
 	Crumb             string `json:"crumb"`
 	CrumbRequestField string `json:"crumbRequestField"`
-}
-
-type statusResponse struct {
-	Version           string   `json:"version"`
-	Features          []string `json:"features"`
-	MinClient         string   `json:"minClient"`
-	RecommendedClient string   `json:"recommendedClient"`
 }
 
 // ClientOption configures a Client during construction.
@@ -91,15 +67,6 @@ func WithDisableWarn(disable bool) ClientOption {
 	}
 }
 
-// WithSkipCapabilityProbe skips capability detection during construction.
-// Useful when the client is only needed for a single check (such as login
-// verification), where probe failures would add noise before the real result.
-func WithSkipCapabilityProbe() ClientOption {
-	return func(c *Client) {
-		c.skipCapProbe = true
-	}
-}
-
 // Resty combines request and client retry conditions with OR. Keep mutations
 // single-shot and retry only transport failures, never a completed HTTP response.
 func retryRead(resp *resty.Response, err error) bool {
@@ -114,7 +81,7 @@ func retryRead(resp *resty.Response, err error) bool {
 }
 
 // NewClient constructs a Jenkins client for the supplied context.
-func NewClient(ctx context.Context, cfg *config.Config, contextName string, opts ...ClientOption) (*Client, error) {
+func NewClient(_ context.Context, cfg *config.Config, contextName string, opts ...ClientOption) (*Client, error) {
 	if cfg == nil {
 		return nil, errors.New("configuration is required")
 	}
@@ -217,15 +184,8 @@ func NewClient(ctx context.Context, cfg *config.Config, contextName string, opts
 		ctxConfig:   ctxDef,
 	}
 
-	// Apply options before any network calls.
 	for _, opt := range opts {
 		opt(client)
-	}
-
-	if !client.skipCapProbe {
-		if err := client.refreshCapabilities(ctx); err != nil {
-			log.L().Warn().Err(err).Msg("capability detection failed")
-		}
 	}
 
 	return client, nil
@@ -470,116 +430,6 @@ func (c *Client) WhoAmI(ctx context.Context) (*WhoAmI, *resty.Response, error) {
 		return nil, nil, sanitizeRedirectError(err)
 	}
 	return &out, resp, nil
-}
-
-// Capabilities returns the cached capabilities, refreshing if stale.
-func (c *Client) Capabilities(ctx context.Context) Capabilities {
-	c.capMu.RLock()
-	delta := time.Since(c.lastCapProbe)
-	caps := c.capabilities
-	c.capMu.RUnlock()
-
-	if delta < capabilityCacheTTL {
-		return caps
-	}
-
-	if err := c.refreshCapabilities(ctx); err != nil {
-		log.L().Debug().Err(err).Msg("capability refresh failed")
-	}
-
-	c.capMu.RLock()
-	defer c.capMu.RUnlock()
-	return c.capabilities
-}
-
-func (c *Client) refreshCapabilities(ctx context.Context) error {
-	c.capMu.Lock()
-	defer c.capMu.Unlock()
-
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	var status statusResponse
-	resp, err := c.resty.R().SetContext(ctx).SetResult(&status).Get("/jk/api/status")
-	if err != nil {
-		return fmt.Errorf("probe jk/api/status: %w", sanitizeRedirectError(err))
-	}
-
-	caps := Capabilities{}
-	if resp.StatusCode() == http.StatusOK {
-		for _, feature := range enumerateFeatures(status.Features) {
-			switch feature {
-			case "runs":
-				caps.RunsFacade = true
-			case "credentials":
-				caps.CredentialFacade = true
-			case "events":
-				caps.Events = true
-			}
-		}
-	}
-
-	if ok := c.probeEndpoint(ctx, eventsProbePath); ok {
-		caps.SSEGateway = true
-	}
-	if ok := c.probeEndpoint(ctx, prometheusProbe); ok {
-		caps.Prometheus = true
-	}
-
-	c.capabilities = caps
-	c.lastCapProbe = time.Now()
-	c.applyFeaturesHeader(caps)
-	return nil
-}
-
-func enumerateFeatures(features []string) []string {
-	out := make([]string, 0, len(features))
-	for _, f := range features {
-		trim := strings.TrimSpace(strings.ToLower(f))
-		if trim != "" {
-			out = append(out, trim)
-		}
-	}
-	return out
-}
-
-func (c *Client) probeEndpoint(ctx context.Context, path string) bool {
-	resp, err := c.resty.R().SetContext(ctx).SetDoNotParseResponse(true).Head(path)
-	if err != nil {
-		return false
-	}
-
-	status := resp.StatusCode()
-	return status >= 200 && status < 400
-}
-
-func (c *Client) applyFeaturesHeader(caps Capabilities) {
-	header := composeFeaturesHeader(caps)
-	c.resty.SetHeader(headerJKFeatures, header)
-	if c.restyStream != nil {
-		c.restyStream.SetHeader(headerJKFeatures, header)
-	}
-}
-
-func composeFeaturesHeader(caps Capabilities) string {
-	features := []string{defaultFeatures}
-	if caps.RunsFacade {
-		features = append(features, "runs")
-	}
-	if caps.CredentialFacade {
-		features = append(features, "credentials")
-	}
-	if caps.Events {
-		features = append(features, "events")
-	}
-	if caps.SSEGateway {
-		features = append(features, "sse")
-	}
-	if caps.Prometheus {
-		features = append(features, "prometheus")
-	}
-	return strings.Join(features, ",")
 }
 
 func loadStoredToken(ctxDef *config.Context, contextName string) (string, error) {

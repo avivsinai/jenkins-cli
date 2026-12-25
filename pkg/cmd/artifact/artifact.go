@@ -97,7 +97,12 @@ func newArtifactListCmd(f *cmdutil.Factory) *cobra.Command {
 		Short: "List artifacts for a run",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			items, err := fetchArtifacts(cmd, f, args[0], args[1])
+			client, err := shared.JenkinsClient(cmd, f)
+			if err != nil {
+				return err
+			}
+
+			items, err := fetchArtifacts(client, args[0], args[1])
 			if err != nil {
 				return err
 			}
@@ -128,7 +133,12 @@ func newArtifactDownloadCmd(f *cmdutil.Factory) *cobra.Command {
 		Short: "Download artifacts",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			items, err := fetchArtifacts(cmd, f, args[0], args[1])
+			client, err := shared.JenkinsClient(cmd, f)
+			if err != nil {
+				return err
+			}
+
+			items, err := fetchArtifacts(client, args[0], args[1])
 			if err != nil {
 				return err
 			}
@@ -154,11 +164,6 @@ func newArtifactDownloadCmd(f *cmdutil.Factory) *cobra.Command {
 					return nil
 				}
 				return shared.NewExitError(3, "no artifacts matched pattern")
-			}
-
-			client, err := shared.JenkinsClient(cmd, f)
-			if err != nil {
-				return err
 			}
 
 			num, err := strconv.Atoi(args[1])
@@ -216,12 +221,7 @@ func newArtifactDownloadCmd(f *cmdutil.Factory) *cobra.Command {
 	return cmd
 }
 
-func fetchArtifacts(cmd *cobra.Command, f *cmdutil.Factory, jobPath, buildNumber string) ([]artifactItem, error) {
-	client, err := shared.JenkinsClient(cmd, f)
-	if err != nil {
-		return nil, err
-	}
-
+func fetchArtifacts(client *jenkins.Client, jobPath, buildNumber string) ([]artifactItem, error) {
 	num, err := strconv.Atoi(buildNumber)
 	if err != nil {
 		return nil, err

@@ -68,7 +68,7 @@ func TestFrontDoorHeaderAndBasicAuthOnEveryRequest(t *testing.T) {
 		},
 	})
 
-	client, err := NewClient(context.Background(), cfg, "iap", WithSkipCapabilityProbe(), WithDisableWarn(true))
+	client, err := NewClient(context.Background(), cfg, "iap", WithDisableWarn(true))
 	if err != nil {
 		t.Fatal(err)
 	}

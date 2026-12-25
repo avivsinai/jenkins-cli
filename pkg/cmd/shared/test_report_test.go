@@ -115,7 +115,7 @@ func junitFactory(t *testing.T, reportJSON string, status int) (*cmdutil.Factory
 	cfg := &config.Config{}
 	cfg.SetContext("junit", &config.Context{URL: srv.URL, Username: "alice", AllowInsecureStore: true})
 	require.NoError(t, cfg.SetActive("junit"))
-	client, err := jenkins.NewClient(context.Background(), cfg, "junit", jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
+	client, err := jenkins.NewClient(context.Background(), cfg, "junit", jenkins.WithDisableWarn(true))
 	require.NoError(t, err)
 	return &cmdutil.Factory{
 		Config: func() (*config.Config, error) { return cfg, nil },

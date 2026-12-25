@@ -55,8 +55,7 @@ main.go
 IOStreams, Config loader, and a lazy JenkinsClient builder.
 
 **Jenkins client** (`internal/jenkins/Client`) — created per-context; handles
-CSRF crumbs, TLS/proxy settings, and capability detection via `/jk/api/status`
-(in-memory, 60s TTL).
+CSRF crumbs and TLS/proxy settings.
 
 **Multi-context** — contexts stored in `<UserConfigDir>/jk/config.yaml`
 (`~/.config/jk` on Linux, `~/Library/Application Support/jk` on macOS,

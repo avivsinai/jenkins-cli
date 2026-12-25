@@ -33,7 +33,7 @@ func runViewTestClient(t *testing.T, handler http.Handler) (*jenkins.Client, *co
 	t.Cleanup(srv.Close)
 	cfg := &config.Config{}
 	cfg.SetContext("test", &config.Context{URL: srv.URL, Username: "alice", AllowInsecureStore: true})
-	client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithSkipCapabilityProbe(), jenkins.WithDisableWarn(true))
+	client, err := jenkins.NewClient(context.Background(), cfg, "test", jenkins.WithDisableWarn(true))
 	require.NoError(t, err)
 	return client, cfg
 }
@@ -48,8 +48,6 @@ func TestRunViewWithoutBuildNumberUsesLastBuild(t *testing.T) {
 			_, _ = io.WriteString(w, `{"lastBuild":{"number":7}}`)
 		case "/job/app/job/main/7/api/json":
 			_, _ = io.WriteString(w, `{"number":7,"building":false,"result":"SUCCESS"}`)
-		case "/job/app/job/main/7/testReport/api/json":
-			_, _ = io.WriteString(w, `{"failCount":0,"passCount":1,"skipCount":0}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -61,5 +59,5 @@ func TestRunViewWithoutBuildNumberUsesLastBuild(t *testing.T) {
 	cmd.SetArgs([]string{"app/main", "--result"})
 	require.NoError(t, cmd.Execute())
 	require.Equal(t, "SUCCESS\n", out.String())
-	require.Equal(t, []string{"/job/app/job/main/api/json", "/job/app/job/main/7/api/json", "/job/app/job/main/7/testReport/api/json"}, paths)
+	require.Equal(t, []string{"/job/app/job/main/api/json", "/job/app/job/main/7/api/json"}, paths)
 }

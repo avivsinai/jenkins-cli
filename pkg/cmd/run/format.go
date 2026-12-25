@@ -25,9 +25,12 @@ type runListOutput struct {
 }
 
 type runSearchOutput struct {
-	SchemaVersion string             `json:"schemaVersion"`
-	Items         []runSearchItem    `json:"items"`
-	Metadata      *runSearchMetadata `json:"metadata,omitempty"`
+	SchemaVersion string          `json:"schemaVersion"`
+	Items         []runSearchItem `json:"items"`
+	// ScanStoppedAfter is the per-job --max-scan bound when it left older builds
+	// unsearched that could belong in Items.
+	ScanStoppedAfter int                `json:"scanStoppedAfter,omitempty"`
+	Metadata         *runSearchMetadata `json:"metadata,omitempty"`
 }
 
 type runListItem struct {

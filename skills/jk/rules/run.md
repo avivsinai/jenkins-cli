@@ -16,7 +16,7 @@ jk run <command> [flags]
 | [ls](#jk-run-ls) | List recent runs | `--agg`, `--cursor`, `--filter`, `--group-by` |
 | [params](#jk-run-params) | Discover job parameter definitions | `--limit-runs`, `--source` |
 | [rerun](#jk-run-rerun) | Rerun a job using the previous parameters | `--follow`, `--follow-interval`, `--interval`, `--result` |
-| [search](#jk-run-search) | Search Jenkins jobs and runs across folders | `--filter`, `--folder`, `--job-glob`, `--limit` |
+| [search](#jk-run-search) | Search Jenkins runs across jobs and folders | `--filter`, `--folder`, `--job-glob`, `--limit` |
 | [start](#jk-run-start) | Trigger a job run | `--follow`, `--follow-interval`, `--fuzzy`, `--interval` |
 | [steps](#jk-run-steps) | Inspect Pipeline stage and step IDs, labels and state | — |
 | [view](#jk-run-view) | View run details | `--exit-status`, `--interval`, `--result`, `--summary` |
@@ -182,7 +182,9 @@ jk run rerun <jobPath> <buildNumber> [flags]
 
 ## jk run search
 
-Discover Jenkins jobs and runs without knowing exact folder paths. Combine job globs and run filters to home in on the builds you need.
+Search Jenkins runs without knowing exact folder paths. Combine job globs and run filters to home in on the builds you need.
+
+The result is a list of runs, newest first, not a list of jobs. A job without runs does not appear, and one busy job can fill --limit. Use --max-scan 1 to get only the newest run of each job, or 'jk job ls' to list the jobs in one folder.
 
 ### Usage
 
@@ -219,8 +221,8 @@ jk run search [flags]
 ### Examples
 
 ```bash
-# Discover job paths that contain "ada"
-  jk run search --job-glob "*ada*" --limit 5
+# Find job paths that contain "ada", from the newest run of each job
+  jk run search --job-glob "*ada*" --max-scan 1 --limit 100
 
   # Find recent failed builds across a folder
   jk run search --folder ci-jobs --filter result=FAILURE --limit 10
@@ -237,7 +239,7 @@ jk run search [flags]
 Trigger a job run. If the job is not found, will automatically search for similar jobs.
 
 Related commands:
-  jk search --job-glob '<pattern>'      Search for jobs by pattern
+  jk search --job-glob '<pattern>'      Search runs of jobs that match a pattern
   jk job ls --folder '<folder>'         List jobs in a folder
 
 ### Usage

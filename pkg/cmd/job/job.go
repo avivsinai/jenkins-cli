@@ -51,7 +51,7 @@ func newJobListCmd(f *cmdutil.Factory) *cobra.Command {
 Use --with-status to include color in JSON output. Loading status can be slow on large controllers.
 
 Related commands:
-  jk search --job-glob '<pattern>'      Search for jobs by pattern`,
+  jk search --job-glob '<pattern>'      Search runs of jobs that match a pattern`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := shared.JenkinsClient(cmd, f)
@@ -100,7 +100,7 @@ Related commands:
 					} else {
 						_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No jobs found")
 					}
-					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Hint: use `jk search --job-glob '*<pattern>*'` to discover job paths by name")
+					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Hint: use `jk search --job-glob '*<pattern>*'` to find runs of jobs by name in all folders")
 					return nil
 				}
 				for _, job := range resp.Jobs {

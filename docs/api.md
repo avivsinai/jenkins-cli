@@ -2,7 +2,7 @@
 
 This document is normative for the Jenkins CLI (`jk`) JSON output modes and the companion plugin REST surfaces. Breaking changes to these contracts require a semver-major release of the CLI and/or plugin.
 
-> **Status:** the companion plugin is not shipped yet (`plugin/` is a stub). Every `jk ... --json` shape below is produced today from baseline Jenkins endpoints (`/api/json`, `/logText/progressiveText`, `/credentials/store/...`). The `/jk/api/*` and `/jk/events/*` endpoints are the design contract the plugin will implement; the CLI currently consumes only `/jk/api/status` (capability probe) and `/jk/api/credentials` (`cred ls`, with fallback to core).
+> **Status:** the companion plugin is not shipped yet (`plugin/` is a stub). Every `jk ... --json` shape below is produced today from baseline Jenkins endpoints (`/api/json`, `/logText/progressiveText`, `/credentials/store/...`). The `/jk/api/*` and `/jk/events/*` endpoints are the design contract the plugin will implement; the CLI currently consumes only `/jk/api/credentials` (`cred ls`, with fallback to core).
 
 ## 1. JSON output conventions
 - All timestamps use RFC3339 (`2006-01-02T15:04:05Z07:00`) in UTC unless otherwise noted.
@@ -172,6 +172,10 @@ With `--filter`, the CLI searches back through the history until `--limit` match
   }
 }
 ```
+
+`items` holds runs, newest first, not jobs: a job without runs does not appear, and one busy job can fill `--limit`. `metadata.jobsScanned` is the number of matching jobs.
+
+`scanStoppedAfter` is present when `--max-scan` ended the search of at least one job before it had `--limit` matches. It holds the `--max-scan` value, and older matching runs can exist even if `items` is empty. There is no cursor: raise `--max-scan` or use `jk run ls` on one job.
 
 Unlike `jk run ls`, structured search output always includes this lightweight `metadata` block. `--with-meta` is accepted for CLI compatibility, but it is not required.
 
@@ -451,7 +455,7 @@ The sample below is the planned plugin payload. Today `jk cred create-secret` po
 
 ## 6. Events (SSE) — planned plugin contract
 
-No `jk` command consumes this stream yet; the CLI only probes `/sse-gateway/stats` to advertise the capability.
+No `jk` command consumes this stream yet.
 
 - Endpoint: `/jk/events/stream?topics=run,queue,node`
 - Frames are JSON objects encoded as UTF-8 text events.
@@ -467,7 +471,7 @@ No `jk` command consumes this stream yet; the CLI only probes `/sse-gateway/stat
 }
 ```
 
-## 7. Plugin status handshake
+## 7. Plugin status handshake — planned plugin contract
 
 - Endpoint: `GET /jk/api/status`
 - Response schema:
@@ -479,7 +483,7 @@ No `jk` command consumes this stream yet; the CLI only probes `/sse-gateway/stat
   "recommendedClient": "1.0.0"
 }
 ```
-- Clients send `X-JK-Client: <semver>` and `X-JK-Features: <csv>` headers. The CLI parses `minClient`/`recommendedClient` but does not act on them yet; the planned behaviour is to fall back to baseline Jenkins APIs and warn when the CLI is below `minClient`.
+- Clients send `X-JK-Client: <semver>` and `X-JK-Features: <csv>` headers; the CLI sends `core`. The CLI does not request this endpoint yet; the planned behaviour is to fall back to baseline Jenkins APIs and warn when the CLI is below `minClient`.
 
 ## 8. Pagination cursors
 

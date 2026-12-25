@@ -21,7 +21,7 @@
 - **Proxy & CA handling:** support `--proxy`, `HTTPS_PROXY`/`NO_PROXY`, and `--ca-file`/`JK_CA_FILE`, with precedence `flag > env > context config`.
 - **Telemetry (planned):** opt-in only (`jk analytics enable|disable` or `JK_ANALYTICS=1`); no telemetry code ships today. Payload is limited to command name, duration, exit code, and capability hash; never transmit URLs, tokens, or identifiers.
 - **Distribution:** GitHub Releases (primary), Homebrew tap, Scoop manifest, and `.deb` packages (goreleaser nfpm). RPM packages and apt/yum repositories are backlog.
-- **CLI ↔ plugin version handshake:** CLI sends `X-JK-Client: <semver>` and `X-JK-Features: runs,cred,events,…`. Plugin responds via `/jk/api/status` with `{version, features[], minClient, recommendedClient}` enabling graceful degradation messaging.
+- **CLI ↔ plugin version handshake (planned):** CLI sends `X-JK-Client: <semver>` and `X-JK-Features: core` today. The plugin will respond via `/jk/api/status` with `{version, features[], minClient, recommendedClient}` enabling graceful degradation messaging.
 
 ## 3. Non-Goals
 - Managing non-CI/CD GitHub concerns (issues, PRs, code reviews).
@@ -118,7 +118,7 @@ Key workflows the CLI must make trivial:
                                                       +---------------------------+
 ```
 - CLI communicates directly with Jenkins core APIs for baseline functionality.
-- When installed, the companion plugin exposes additional REST/SSE endpoints that the CLI auto-detects via capability checks.
+- When installed, the companion plugin exposes additional REST/SSE endpoints. Detection of these endpoints is planned with the plugin; the CLI does not probe for them today.
 - Jenkins authentication uses API token + Basic auth; crumb issuer ensures CSRF compliance.
 - SSE Gateway and Prometheus endpoints provide streaming/events and metrics.
 
@@ -146,7 +146,7 @@ Key workflows the CLI must make trivial:
 |----------------|-----------------------------------------------------------------|-------|
 | `auth`         | `jk auth login`, `jk auth status`, `jk auth logout`             | Stores contexts securely. |
 | `context`      | `jk context ls`, `jk context use`, `jk context rm`              | Config stored under `os.UserConfigDir()/jk/config.yaml` (`~/.config/jk` on Linux/XDG, `~/Library/Application Support/jk` on macOS, `%AppData%\jk` on Windows). |
-| `search`       | `jk search --job-glob '*ada*'`, `jk search --folder tools`      | Top-level alias for cross-job discovery (`run search`). |
+| `search`       | `jk search --job-glob '*ada*'`, `jk search --folder tools`      | Top-level alias for cross-job run search (`run search`). |
 | `job`          | `jk job ls`, `jk job view`, `jk job create`, `jk job config`, `jk job configure`, `jk job scan` | `create` builds a Bitbucket-backed Multibranch Pipeline from flags, or any job type from a full `config.xml` via `--file`/`--stdin`; `config` emits raw XML; `configure` supports `--file`, `--stdin`, or `--script-path`; `scan` is multibranch-only. |
 | `run`          | `jk run start`, `jk run ls`, `jk run search`, `jk run params`, `jk run view`, `jk run watch`, `jk run steps`, `jk run cancel`, `jk run rerun` | `run restart-from` *(planned)*. |
 | `log`          | `jk log`, `jk log --follow`                                     | Snapshot default; `--follow` streams like `gh run view --log`. |
@@ -181,7 +181,7 @@ lookup failures are errors rather than silently selecting a library checkout.
 - `front_door` (`mode: proxy-bearer-command`, `header`, `token_command`) adds a front-door credential (WAF, SSO proxy, Google IAP) next to Jenkins Basic auth: `token_command` runs as argv without a shell, again when the token is older than 30 minutes; its trimmed output is sent as `<header>: Bearer <token>` on every request to the context's host (not on cross-host redirects). `header: Authorization` is rejected when the context is used because Jenkins auth uses it. `jk auth login` keeps an existing `front_door` block.
 - Secrets (API tokens) stored in OS keychain via `go-keyring`; `--allow-insecure-store` or `JK_ALLOW_INSECURE_STORE=1` selects the encrypted file backend instead of native keyrings. `KEYRING_BACKEND` remains an explicit backend override.
 - Proxy configuration precedence is `flag (--proxy) > environment (HTTPS_PROXY/HTTP_PROXY/NO_PROXY) > context config`. CLI also honors custom CA bundles via `--ca-file` and `JK_CA_FILE`.
-- Crumb and capability flags are cached in memory for the life of the process (capabilities: 60s TTL); nothing is cached on disk.
+- The crumb is cached in memory for the life of the process; nothing is cached on disk.
 - Context resolution precedence is `--context` > `JK_CONTEXT` > active config (`SetActive`). An empty `JK_CONTEXT` must be treated as unset so automation can clear it without mutating local config.
 - `JK_TIMEOUT` sets the per-request timeout for non-streaming requests (positive Go duration, default `30s`). Timeouts are not retried.
 - A nonempty `JK_TOKEN` overrides the selected context's stored token and bypasses secret-store opening entirely. Empty or whitespace-only `JK_TOKEN`, `JK_URL` and `JK_USER` values are treated as unset. With no selected context, a complete `JK_URL`/`JK_USER`/`JK_TOKEN` tuple supplies an ephemeral in-memory context. If URL or user is supplied, the entire tuple is required; with a selected stored context, URL and user must match it. An explicit missing context remains an error. `JK_URL` must be HTTP(S), without userinfo, query or fragment. Neither environment credentials nor the ephemeral context are persisted. `auth status` reports `Credential source: environment` (or `stored`) without printing the token. `auth login` and `auth logout` require these three variables to be unset before changing stored credentials.
@@ -211,7 +211,7 @@ lookup failures are errors rather than silently selecting a library checkout.
 ### 9.3 HTTP & Auth Flow
 1. Resolve server URL (ensuring trailing slash trimmed) and credentials from context or flags.
 2. Issue `GET /crumbIssuer/api/json` when performing first mutating request or crumb missing/expired.
-3. Attach version handshake headers to every request: `X-JK-Client: <semver>` and `X-JK-Features: <capabilities>` (comma-separated).
+3. Attach version handshake headers to every request: `X-JK-Client: <semver>` and `X-JK-Features: core`.
 4. All requests include `Authorization: Basic <user:token>` and `Content-Type` appropriate to method.
    For Google/OIDC/SSO controllers, `<user>` is the Jenkins user ID from `/whoAmI/api/json` in a signed-in browser session and `<token>` is a Jenkins API token, not an upstream OAuth access token.
 5. Respect Jenkins CSRF configuration; if crumb endpoint 404, assume crumbs disabled.
@@ -318,7 +318,8 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
 - Flags mirror `run ls`: `--filter`, `--since`, `--select`, plus:
   - `--folder` to anchor discovery.
   - `--job-glob` (doublestar) to limit jobs by name/path.
-  - `--max-scan` to cap runs inspected per job (default 500).
+  - `--max-scan` to cap runs inspected per job (default 500). If that cap ends the search of a job before it has `--limit` matches, the output says so (`scanStoppedAfter` in JSON).
+- The result lists runs, not jobs: a job without runs does not appear, and one busy job can fill `--limit`. `--max-scan 1` returns only the newest run of each job. `jk job ls` lists the jobs in one folder.
 - `--with-meta` is accepted for CLI parity with `jk run ls`, but structured search output already includes its lightweight metadata block without requiring the flag.
 - Results are sorted by start time descending and returned as `schemaVersion: 1.0` documents with `items[]` and lightweight metadata (`folder`, `jobGlob`, `filters`, `jobsScanned`, `selection`). Each item includes `jobPath`, `number`, `status/result`, duration, timestamps, optional SCM, and any selected `fields{}`.
 - Human output prints `jobPath	#<run>	RESULT	start	elapsed` per match; structured output enables agents to fan out without scraping.
@@ -350,11 +351,8 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
 - `--plain` disables headings and truncation notices for scripts. (`--since` remains a backlog item captured in §19).
 - If the progressive log ends early, `--follow` polls the build until it finishes. The status footer reports the final result, or `UNKNOWN` when Jenkins supplies none; `--plain` omits the footer. A failed build does not make a successful `jk log` command fail.
 
-### 9.10 Capability detection cache
-- On first use, probe `/jk/api/status`, `/sse-gateway/stats`, and `/prometheus` once; cache capability flags in memory for 60 seconds.
-- Capability flags include `hasRunsFacade`, `hasCredentialFacade`, `hasEventRouter`, `hasPrometheus`, and `hasSSE`.
-- Commands fall back to core APIs when a capability is absent and emit a single informational warning (suppressed with `--quiet`).
-- `--quiet` (or `JK_QUIET`) also suppresses HTTP client library warnings such as the resty "Using Basic Auth in HTTP mode" message emitted for plain-HTTP Jenkins instances.
+### 9.10 Quiet mode
+- `--quiet` (or `JK_QUIET`) suppresses HTTP client library warnings such as the resty "Using Basic Auth in HTTP mode" message emitted for plain-HTTP Jenkins instances.
 
 ### 9.11 Artifact download semantics
 - `jk artifact download` accepts `--pattern` globs (default `**/*`) using case-sensitive matching consistent with Go filepath globbing.
@@ -378,7 +376,7 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
 - Plugin name: `jk-api` (working name).
 - Built with Jenkins plugin parent POM, Java 11 (matching Jenkins LTS baseline 2.361+).
 - Provides REST endpoints under `/jk/api/**` and SSE topics under `/jk/events/**`.
-- Packages Jenkins descriptors to register capabilities; CLI detects plugin via `GET /jk/api/status`.
+- Packages Jenkins descriptors to register capabilities; the CLI will detect the plugin via `GET /jk/api/status` (planned).
 
 ### 10.2 Runs Facade
 - Endpoint: `GET /jk/api/runs?jobPath=<path>&limit=<n>&after=<buildNumber>` returns normalized list of runs (id, number, status, result, startTime, duration, branch, commit, stages, artifacts, testSummary).
@@ -429,7 +427,7 @@ A finished build without a result is `UNKNOWN`. `UNKNOWN` and any other unlisted
 ### 10.7 Packaging & Dependencies
 - Depends on Pipeline, Credentials, SSE Gateway, Job DSL plugins via optional dependencies; features degrade gracefully when absent.
 - Ships with simple configuration page allowing admins to disable individual endpoints or require admin approval.
-- Versioned REST contract; `/jk/api/status` returns `{ "version": "1.0.0", "features": ["runs","credentials","events"], "minClient": "0.3.0", "recommendedClient": "1.0.0" }`. CLI compares against `X-JK-Client` header, warns on incompatibility, and falls back to core APIs when below `minClient`.
+- Versioned REST contract; `/jk/api/status` returns `{ "version": "1.0.0", "features": ["runs","credentials","events"], "minClient": "0.3.0", "recommendedClient": "1.0.0" }`. Planned: the CLI compares its version, warns on incompatibility, and falls back to core APIs when it is below `minClient`.
 
 ## 11. Security Considerations
 - CLI encourages dedicated service accounts with least privileges; documentation includes recommended Jenkins matrix permissions per command.
@@ -622,7 +620,6 @@ Each phase is gated by acceptance criteria (functional coverage, test suite pass
 - [x] `jk doctor` scope and outputs defined (§5).
 - [x] Artifact download semantics and concurrency controls captured (§9.11, §9.13).
 - [x] Error messaging style and trace guidance documented (§9.12).
-- [x] Capability detection cache strategy described (§9.10).
 
 ---
 
