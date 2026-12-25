@@ -36,13 +36,16 @@ func keyringTimeout() (time.Duration, error) {
 }
 
 // headless reports whether nobody can answer an unlock prompt: there is no
-// terminal, and no desktop session that belongs to this process.
+// terminal, and no desktop session that belongs to this process. A pipe on
+// stdin leaves stderr on the terminal, but a CI job can have such a stderr too.
 func headless() bool {
 	switch {
 	case term.IsTerminal(int(os.Stdin.Fd())):
 		return false
 	case envEnabled(os.Getenv("CI")):
 		return true
+	case term.IsTerminal(int(os.Stderr.Fd())):
+		return false
 	case runtime.GOOS == "darwin" || runtime.GOOS == "windows":
 		return os.Getenv("SSH_CONNECTION") != ""
 	default:
@@ -50,14 +53,26 @@ func headless() bool {
 	}
 }
 
-// withKeyring runs fn, which can wait for an unlock prompt or for another jk
-// process, and gives up at the keyring time limit. An fn that never returns is
-// left behind with the lock; the process exits soon after the error.
+// withKeyring runs fn within the keyring time limit. After the first timeout
+// it returns that error at once, so that a cleanup does not wait again.
 func (s *Store) withKeyring(fn func() error) error {
 	if s.fileStore {
 		return fn()
 	}
+	if s.timeoutErr != nil {
+		return s.timeoutErr
+	}
+	err := waitForKeyring(fn)
+	if errors.Is(err, ErrTimeout) {
+		s.timeoutErr = err
+	}
+	return err
+}
 
+// waitForKeyring runs fn, which can wait for an unlock prompt or for another jk
+// process, and gives up at the keyring time limit. An fn that never returns is
+// left behind with the lock; the process exits soon after the error.
+func waitForKeyring(fn func() error) error {
 	limit, err := keyringTimeout()
 	if err != nil {
 		return err

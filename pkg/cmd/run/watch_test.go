@@ -136,23 +136,22 @@ func TestFindCommitRunPagesPastDefaultLimit(t *testing.T) {
 }
 
 func TestWatchCancellationInterruptsHTTPRequest(t *testing.T) {
-	cancelled := make(chan struct{})
-	client, _ := watchTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
-		close(cancelled)
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	interrupted := make(chan bool, 1)
+	client, _ := watchTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		cancel() // the request is in flight
+		select {
+		case <-r.Context().Done():
+			interrupted <- true
+		case <-time.After(3 * time.Second):
+			interrupted <- false
+		}
+	})
 	output := runWatchOutput{JobPath: "app", Commit: watchTestSHA}
-	started := time.Now()
 	err := watchCommitRun(ctx, client, &runWatchOptions{commit: watchTestSHA, interval: time.Hour}, &output, &bytes.Buffer{})
-	require.Error(t, err)
-	require.Less(t, time.Since(started), time.Second)
-	select {
-	case <-cancelled:
-	case <-time.After(time.Second):
-		t.Fatal("HTTP request was not cancelled")
-	}
+	require.ErrorIs(t, err, context.Canceled)
+	require.True(t, <-interrupted, "HTTP request was not cancelled")
 }
 
 func TestWatchTaskBuildCorrelation(t *testing.T) {

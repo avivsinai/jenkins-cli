@@ -74,9 +74,8 @@ func (f *FrontDoor) Validate() error {
 
 // Preferences capture user-level CLI options.
 type Preferences struct {
-	Color          string `yaml:"color,omitempty"`
-	OutputFormat   string `yaml:"output_format,omitempty"`
-	MaxConcurrency int    `yaml:"max_concurrency,omitempty"`
+	Color        string `yaml:"color,omitempty"`
+	OutputFormat string `yaml:"output_format,omitempty"`
 }
 
 // Load retrieves configuration from disk, returning default values when the

@@ -28,6 +28,8 @@ type Store struct {
 	// fileStore marks the encrypted file backend. It can wait only for the user
 	// to type a passphrase, so it takes no Keychain lock and has no time limit.
 	fileStore bool
+	// timeoutErr is the first timeout of the keyring.
+	timeoutErr error
 }
 
 type openOptions struct {
