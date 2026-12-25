@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/99designs/keyring"
+	"golang.org/x/term"
 )
 
 const serviceName = "jk"
@@ -16,6 +17,7 @@ const serviceName = "jk"
 const (
 	envAllowInsecure = "JK_ALLOW_INSECURE_STORE"
 	envPassphrase    = "JK_KEYRING_PASSPHRASE"
+	envTimeout       = "JK_KEYRING_TIMEOUT"
 	envBackend       = "KEYRING_BACKEND"
 	envFileDir       = "KEYRING_FILE_DIR"
 )
@@ -23,6 +25,9 @@ const (
 // Store wraps the OS keyring integration.
 type Store struct {
 	kr keyring.Keyring
+	// fileStore marks the encrypted file backend. It can wait only for the user
+	// to type a passphrase, so it takes no Keychain lock and has no time limit.
+	fileStore bool
 }
 
 type openOptions struct {
@@ -78,7 +83,11 @@ func Open(opts ...Option) (*Store, error) {
 		return nil, err
 	}
 
-	kr, err := keyring.Open(cfg)
+	store := &Store{fileStore: len(cfg.AllowedBackends) > 0 && cfg.AllowedBackends[0] == keyring.FileBackend}
+	err = store.withKeyring(func() (openErr error) {
+		store.kr, openErr = keyring.Open(cfg)
+		return openErr
+	})
 	if err != nil {
 		if errors.Is(err, keyring.ErrNoAvailImpl) && !usesFileBackend(cfg.AllowedBackends) {
 			return nil, fmt.Errorf("open keyring: %w (set %s=1 or rerun with --allow-insecure-store to permit encrypted file fallback)", err, envAllowInsecure)
@@ -86,7 +95,7 @@ func Open(opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("open keyring: %w", err)
 	}
 
-	return &Store{kr: kr}, nil
+	return store, nil
 }
 
 // buildConfig assembles the keyring.Config the same way Open does, without
@@ -153,7 +162,7 @@ func (s *Store) Set(key, value string) error {
 		return errors.New("secret store not initialized")
 	}
 
-	return s.withKeychainLock(func() error {
+	return s.withKeyring(func() error {
 		return s.kr.Set(keyring.Item{
 			Key:   key,
 			Data:  []byte(value),
@@ -169,7 +178,7 @@ func (s *Store) Get(key string) (string, error) {
 	}
 
 	var item keyring.Item
-	err := s.withKeychainLock(func() error {
+	err := s.withKeyring(func() error {
 		var getErr error
 		item, getErr = s.kr.Get(key)
 		return getErr
@@ -190,7 +199,7 @@ func (s *Store) Delete(key string) error {
 		return errors.New("secret store not initialized")
 	}
 
-	err := s.withKeychainLock(func() error {
+	err := s.withKeyring(func() error {
 		return s.kr.Remove(key)
 	})
 	if err == nil || errors.Is(err, keyring.ErrKeyNotFound) || errors.Is(err, os.ErrNotExist) {
@@ -310,10 +319,17 @@ func configureFileBackend(cfg *keyring.Config, opts openOptions) error {
 		// keys.
 		cfg.FilePasswordFunc = keyring.FixedStringPrompt("")
 	default:
-		cfg.FilePasswordFunc = keyring.TerminalPrompt
+		cfg.FilePasswordFunc = promptPassphrase
 	}
 
 	return nil
+}
+
+func promptPassphrase(prompt string) (string, error) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return "", fmt.Errorf("the encrypted file store needs a passphrase and there is no terminal to ask for it; set %s", envPassphrase)
+	}
+	return keyring.TerminalPrompt(prompt)
 }
 
 // fileSecretsUnlockWithEmptyPassphrase reports whether the file keyring in cfg
@@ -365,8 +381,4 @@ func envEnabled(raw string) bool {
 	default:
 		return false
 	}
-}
-
-func (s *Store) withKeychainLock(fn func() error) error {
-	return withKeychainLock(fn)
 }

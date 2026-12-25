@@ -3,40 +3,50 @@
 package secret
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
-func withKeychainLock(fn func() error) (err error) {
+const keychainLockPoll = 20 * time.Millisecond
+
+// lockKeychain keeps other jk processes out of the Keychain until unlock is called.
+func lockKeychain(ctx context.Context) (unlock func(), err error) {
 	lockPath, err := keychainLockPath()
 	if err != nil {
-		return fmt.Errorf("resolve keychain lock path: %w", err)
+		return nil, fmt.Errorf("resolve keychain lock path: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
-		return fmt.Errorf("create keychain lock directory: %w", err)
+		return nil, fmt.Errorf("create keychain lock directory: %w", err)
 	}
 
 	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return fmt.Errorf("open keychain lock: %w", err)
+		return nil, fmt.Errorf("open keychain lock: %w", err)
 	}
-	defer func() {
-		if closeErr := file.Close(); closeErr != nil && err == nil {
-			err = fmt.Errorf("close keychain lock: %w", closeErr)
+
+	for {
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			// Closing the file releases the lock.
+			return func() { _ = file.Close() }, nil
 		}
-	}()
-
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
-		return fmt.Errorf("acquire keychain lock: %w", err)
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			_ = file.Close()
+			return nil, fmt.Errorf("acquire keychain lock: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			_ = file.Close()
+			return nil, fmt.Errorf("%w: another jk process is using the Keychain and may show a prompt; answer the prompt or stop that process, then retry", ErrTimeout)
+		case <-time.After(keychainLockPoll):
+		}
 	}
-	defer func() {
-		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
-	}()
-
-	return fn()
 }
 
 func keychainLockPath() (string, error) {

@@ -256,6 +256,8 @@ By default, `jk` stores API tokens in the OS keychain. `--allow-insecure-store` 
 
 For noninteractive file-backend use, set `JK_KEYRING_PASSPHRASE` before running `jk`; compatible fallback variables are `KEYRING_FILE_PASSWORD` and `KEYRING_PASSWORD`.
 
+`jk` waits up to 60 seconds for the OS keyring to open, or for another `jk` process that is using the macOS Keychain, and then exits with an error. The limit is 3 seconds when nobody can answer an unlock prompt: no terminal, and a CI, SSH or display-less session. Set `JK_KEYRING_TIMEOUT` to a positive Go duration such as `2m` to change it. The encrypted file store does not have this limit.
+
 ### Listing jobs on large controllers
 
 `jk job ls` requests names and URLs. Use `jk job ls --json --with-status` to

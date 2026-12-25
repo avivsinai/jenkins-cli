@@ -243,10 +243,10 @@ func TestConfigureFileBackendPromptsForEmptyDir(t *testing.T) {
 		t.Fatalf("configureFileBackend: %v", err)
 	}
 
-	// TerminalPrompt is the function value itself; compare pointers instead of
+	// promptPassphrase is the function value itself; compare pointers instead of
 	// invoking it, which would block the test on stdin.
-	if reflect.ValueOf(cfg.FilePasswordFunc).Pointer() != reflect.ValueOf(keyring.TerminalPrompt).Pointer() {
-		t.Fatalf("FilePasswordFunc should be TerminalPrompt for an empty store")
+	if reflect.ValueOf(cfg.FilePasswordFunc).Pointer() != reflect.ValueOf(promptPassphrase).Pointer() {
+		t.Fatalf("FilePasswordFunc should be promptPassphrase for an empty store")
 	}
 }
 
@@ -290,9 +290,9 @@ func TestConfigureFileBackendPromptsWhenPassphraseRequired(t *testing.T) {
 		t.Fatalf("configureFileBackend: %v", err)
 	}
 
-	// TerminalPrompt is the function value itself; compare pointers.
-	if reflect.ValueOf(cfg.FilePasswordFunc).Pointer() != reflect.ValueOf(keyring.TerminalPrompt).Pointer() {
-		t.Fatalf("FilePasswordFunc should be TerminalPrompt when secrets require a passphrase")
+	// promptPassphrase is the function value itself; compare pointers.
+	if reflect.ValueOf(cfg.FilePasswordFunc).Pointer() != reflect.ValueOf(promptPassphrase).Pointer() {
+		t.Fatalf("FilePasswordFunc should be promptPassphrase when secrets require a passphrase")
 	}
 }
 
@@ -337,8 +337,8 @@ func TestConfigureFileBackendPromptsAfterClearedProtectedStore(t *testing.T) {
 	if err := configureFileBackend(&cfg, openOptions{fileDir: dir}); err != nil {
 		t.Fatalf("configureFileBackend: %v", err)
 	}
-	if reflect.ValueOf(cfg.FilePasswordFunc).Pointer() != reflect.ValueOf(keyring.TerminalPrompt).Pointer() {
-		t.Fatalf("FilePasswordFunc should be TerminalPrompt after clearing a protected store")
+	if reflect.ValueOf(cfg.FilePasswordFunc).Pointer() != reflect.ValueOf(promptPassphrase).Pointer() {
+		t.Fatalf("FilePasswordFunc should be promptPassphrase after clearing a protected store")
 	}
 
 	// A subsequent process that knows the original passphrase can write to the
