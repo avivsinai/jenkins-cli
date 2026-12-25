@@ -358,8 +358,13 @@ Related commands:
 				return err
 			}
 
+			ios, err := f.Streams()
+			if err != nil {
+				return err
+			}
+
 			// Try to resolve the job path (with fuzzy matching if enabled)
-			resolvedPath, err := resolveJobPath(cmd, client, args[0], fuzzyMatch, !noInteractive)
+			resolvedPath, err := resolveJobPath(cmd, client, args[0], fuzzyMatch, !noInteractive && ios.CanPrompt())
 			if err != nil {
 				return err
 			}

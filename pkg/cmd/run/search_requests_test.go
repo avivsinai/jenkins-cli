@@ -233,3 +233,17 @@ func TestRunStartUnknownJobDoesNotWalkFolders(t *testing.T) {
 	require.ErrorContains(t, start("team3/deploi"), "team3/deploy")
 	require.Equal(t, 1, controller.listRequests, "suggestions need one list request")
 }
+
+func TestRunStartUnknownJobDoesNotPromptWithoutTerminal(t *testing.T) {
+	controller := &testController{root: []testItem{{
+		name: "team", class: testFolderClass,
+		children: []testItem{{name: "deploy", class: testJobClass}},
+	}}}
+	client, cfg := watchTestClient(t, controller.ServeHTTP)
+	cmd, stdout, _ := newWatchTestCommand(client, cfg)
+	cmd.SetIn(strings.NewReader("0\n"))
+	cmd.SetArgs([]string{"run", "start", "team/deploi"})
+
+	require.ErrorContains(t, cmd.Execute(), "Suggestions:\n  • team/deploy")
+	require.NotContains(t, stdout.String(), "Enter selection")
+}
