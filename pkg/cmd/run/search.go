@@ -435,7 +435,7 @@ func renderRunSearchHuman(cmd *cobra.Command, output runSearchOutput) error {
 		_, _ = fmt.Fprintf(w, "%s\t#%d\t%s\t%s\t%s\n", item.JobPath, item.Number, result, item.StartTime, shared.DurationString(item.DurationMs))
 	}
 	if output.ScanStoppedAfter > 0 {
-		_, _ = fmt.Fprintf(w, "Stopped at --max-scan %d per job; any older builds were not searched\n", output.ScanStoppedAfter)
+		_, _ = fmt.Fprintf(w, "Stopped at --max-scan %d per job; any older builds were not searched; use a higher --max-scan to search them\n", output.ScanStoppedAfter)
 	}
 	return nil
 }

@@ -211,6 +211,22 @@ func TestRunSearchAsksForTheBuildsItNeeds(t *testing.T) {
 	}
 }
 
+func TestRunSearchReadsWholeHistoryOfMaxScanBuilds(t *testing.T) {
+	history := make([]runSummary, 60)
+	for i := range history {
+		history[i] = runSummary{Number: int64(60 - i), Result: "SUCCESS"}
+	}
+	controller := &testController{
+		root:   []testItem{{name: "app", class: testJobClass}},
+		builds: func(string) []runSummary { return history },
+	}
+	client, cfg := watchTestClient(t, controller.ServeHTTP)
+	cmd, stdout, _ := newWatchTestCommand(client, cfg)
+	cmd.SetArgs([]string{"run", "search", "--limit", "10", "--max-scan", "60", "--filter", "result=FAILURE"})
+	require.NoError(t, cmd.Execute())
+	require.Equal(t, "No matching runs found\n", stdout.String(), "the job has no builds older than --max-scan")
+}
+
 func TestRunStartUnknownJobDoesNotWalkFolders(t *testing.T) {
 	controller := &testController{refuseNested: true}
 	for i := range 30 {

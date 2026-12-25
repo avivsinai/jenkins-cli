@@ -623,7 +623,7 @@ func executeRunList(ctx context.Context, client *jenkins.Client, jobPath string,
 		if !searchHistory {
 			pageSize = min(opts.Limit, runListMaxPageSize)
 		}
-		if maxScan < pageSize {
+		if maxScan <= pageSize {
 			pageSize = maxScan + 1 // the extra build shows that the scan left older ones
 		}
 	}
@@ -1921,7 +1921,7 @@ func resolveJobPath(cmd *cobra.Command, client *jenkins.Client, jobPath string, 
 	fuzzyMatches := performFuzzySearch(jobPath, allJobs, 5)
 
 	if len(fuzzyMatches) == 0 {
-		return "", formatJobNotFoundError(jobPath, nil)
+		return "", formatJobNotFoundError(client.ContextName(), jobPath, nil)
 	}
 
 	// If only one match and it's very similar, use it automatically (if fuzzy mode enabled)
@@ -1942,7 +1942,7 @@ func resolveJobPath(cmd *cobra.Command, client *jenkins.Client, jobPath string, 
 	}
 
 	// Non-interactive or JSON mode - return error with suggestions
-	return "", formatJobNotFoundError(jobPath, fuzzyMatches)
+	return "", formatJobNotFoundError(client.ContextName(), jobPath, fuzzyMatches)
 }
 
 // jobExists checks if a job exists (returns false on 404, error on other failures)
@@ -2057,17 +2057,22 @@ func promptJobSelection(cmd *cobra.Command, matches []string) (string, error) {
 }
 
 // formatJobNotFoundError formats a helpful error message with suggestions
-func formatJobNotFoundError(jobPath string, suggestions []string) error {
+func formatJobNotFoundError(contextName, jobPath string, suggestions []string) error {
+	listJobs := "jk job ls"
+	trimmed := normalizeJobPath(jobPath)
+	if i := strings.LastIndex(trimmed, "/"); i > 0 {
+		listJobs += fmt.Sprintf(" --folder '%s'", trimmed[:i])
+	}
 	if len(suggestions) == 0 {
-		return fmt.Errorf("job %q not found\n\nTry: jk search --job-glob '*%s*'", jobPath, jobPath)
+		return fmt.Errorf("job %q not found in context %q; check the path, the context and your permission to read the job\n\nTry: %s", jobPath, contextName, listJobs)
 	}
 
-	msg := fmt.Sprintf("Job %q not found\n\nSuggestions:", jobPath)
+	msg := fmt.Sprintf("Job %q not found in context %q\n\nSuggestions:", jobPath, contextName)
 	for _, suggestion := range suggestions {
 		msg += fmt.Sprintf("\n  • %s", suggestion)
 	}
 	msg += fmt.Sprintf("\n\nTry: jk run start \"%s\"", suggestions[0])
-	msg += fmt.Sprintf("\nOr search: jk search --job-glob '*%s*'", jobPath)
+	msg += fmt.Sprintf("\nOr list the jobs: %s", listJobs)
 
 	return errors.New(msg)
 }

@@ -3,6 +3,7 @@ package secret
 import (
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ func returnsSoon(t *testing.T, failure string, fn func() error) error {
 type silentKeyring struct {
 	keyring.Keyring
 	release chan struct{}
+	sets    *atomic.Int32
 }
 
 func (k silentKeyring) Get(string) (keyring.Item, error) {
@@ -50,6 +52,26 @@ func TestStoreStopsWaitingForSilentKeyring(t *testing.T) {
 	require.ErrorContains(t, err, "timed out")
 	require.ErrorContains(t, err, "JK_KEYRING_TIMEOUT")
 	require.ErrorContains(t, err, "JK_TOKEN")
+}
+
+func (k silentKeyring) Set(keyring.Item) error {
+	k.sets.Add(1)
+	<-k.release
+	return nil
+}
+
+func TestStoreDoesNotAskAgainAfterTimeout(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("JK_KEYRING_TIMEOUT", "50ms")
+	silent := silentKeyring{release: make(chan struct{}), sets: new(atomic.Int32)}
+	defer close(silent.release)
+	store := &Store{kr: silent}
+
+	first := store.Set(TokenKey("test"), "token-value")
+	require.ErrorIs(t, first, ErrTimeout)
+	second := store.Set(TokenKey("test"), "previous-token")
+	require.Equal(t, first, second, "the second operation waited again, for the lock that the first one holds")
+	require.LessOrEqual(t, silent.sets.Load(), int32(1), "the second operation asked the keyring again")
 }
 
 func TestFileStoreWithoutTerminalNamesPassphraseVariable(t *testing.T) {
