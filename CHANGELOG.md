@@ -6,10 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.0.55] - 2026-12-27
 ### Fixed
 - `jk node cordon` on a node that is already cordoned no longer brings it back online, and `jk node uncordon` on an online node no longer takes it offline. Before, `jk` switched the node to the other state each time and reported the state that you asked for. Now it reads the node first and says when there is nothing to change.
 - `jk node cordon --message` on a node that is already cordoned replaces its message.
 - `jk node cordon`, `uncordon` and `rm` know the name `Built-In Node`, as `jk node ls` prints it.
+
 
 ## [0.0.54] - 2026-12-25
 ### Fixed
