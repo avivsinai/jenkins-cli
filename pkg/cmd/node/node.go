@@ -107,10 +107,10 @@ func newNodeCordonCmd(f *cmdutil.Factory) *cobra.Command {
 		Short: "Mark a node temporarily offline",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return toggleNode(cmd, f, args[0], true, message)
+			return setNodeCordoned(cmd, f, args[0], true, message)
 		},
 	}
-	cmd.Flags().StringVar(&message, "message", "", "Offline message to display")
+	cmd.Flags().StringVar(&message, "message", "", "Offline message to display; replaces the message of a node that is already cordoned")
 	return cmd
 }
 
@@ -120,7 +120,7 @@ func newNodeUncordonCmd(f *cmdutil.Factory) *cobra.Command {
 		Short: "Bring a node back online",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return toggleNode(cmd, f, args[0], false, "")
+			return setNodeCordoned(cmd, f, args[0], false, "")
 		},
 	}
 }
@@ -159,7 +159,9 @@ func newNodeDeleteCmd(f *cmdutil.Factory) *cobra.Command {
 	}
 }
 
-func toggleNode(cmd *cobra.Command, f *cmdutil.Factory, name string, offline bool, message string) error {
+// setNodeCordoned reads the node before it changes it: Jenkins has no "set
+// offline" call, toggleOffline flips whatever state the node is in.
+func setNodeCordoned(cmd *cobra.Command, f *cmdutil.Factory, name string, cordon bool, message string) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("node name required")
 	}
@@ -169,48 +171,55 @@ func toggleNode(cmd *cobra.Command, f *cmdutil.Factory, name string, offline boo
 		return err
 	}
 
-	encodedName := encodeNodeName(name)
-	params := url.Values{}
+	nodePath := "/computer/" + encodeNodeName(name)
+	var node struct {
+		TemporarilyOffline bool `json:"temporarilyOffline"`
+	}
+	req := client.NewRequest().SetQueryParam("tree", "temporarilyOffline")
+	if _, err := client.Do(req, http.MethodGet, nodePath+"/api/json", &node); err != nil {
+		return err
+	}
+
+	state := "online"
+	if cordon {
+		state = "cordoned"
+	}
+
+	action := "toggleOffline"
+	if node.TemporarilyOffline == cordon {
+		if !cordon || message == "" {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Node %s is already %s\n", name, state)
+			return nil
+		}
+		action = "changeOfflineCause"
+	}
+
+	endpoint := nodePath + "/" + action
 	if message != "" {
-		params.Set("offlineMessage", message)
+		endpoint += "?" + url.Values{"offlineMessage": {message}}.Encode()
 	}
-
-	desired := "false"
-	if offline {
-		desired = "true"
-	}
-	params.Set("offline", desired)
-
-	endpoint := fmt.Sprintf("/computer/%s/toggleOffline?%s", encodedName, params.Encode())
 	resp, err := client.DoRaw(client.NewRequest(), http.MethodPost, endpoint, nil)
 	if err != nil {
 		return err
 	}
 	if resp.StatusCode() >= 300 {
-		return fmt.Errorf("toggle failed: %s", resp.Status())
+		return fmt.Errorf("%s failed: %s", action, resp.Status())
 	}
 
-	state := "online"
-	if offline {
-		state = "cordoned"
-	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Node %s marked %s\n", name, state)
 	return nil
 }
 
 func encodeNodeName(name string) string {
-	trimmed := strings.TrimSpace(name)
-	switch trimmed {
-	case "master", "(master)", "built-in", "(built-in)":
+	if isBuiltInNode(name) {
 		return "(master)"
-	default:
-		return url.PathEscape(trimmed)
 	}
+	return url.PathEscape(strings.TrimSpace(name))
 }
 
 func isBuiltInNode(name string) bool {
 	switch strings.TrimSpace(strings.ToLower(name)) {
-	case "master", "(master)", "built-in", "(built-in)":
+	case "master", "(master)", "built-in", "(built-in)", "built-in node":
 		return true
 	default:
 		return false
