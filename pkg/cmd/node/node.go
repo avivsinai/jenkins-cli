@@ -188,7 +188,12 @@ func setNodeCordoned(cmd *cobra.Command, f *cmdutil.Factory, name string, cordon
 	action := "toggleOffline"
 	if node.TemporarilyOffline == cordon {
 		if !cordon || message == "" {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Node %s is already %s\n", name, state)
+			// Not cordoned does not mean online: the agent can be disconnected.
+			current := "already cordoned"
+			if !cordon {
+				current = "not cordoned"
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Node %s is %s\n", name, current)
 			return nil
 		}
 		action = "changeOfflineCause"

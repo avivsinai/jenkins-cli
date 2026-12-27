@@ -66,7 +66,7 @@ func TestRepeatedCordonAndUncordonKeepTheNodeState(t *testing.T) {
 		{[]string{"cordon", "agent-01"}, true, "disk", "Node agent-01 is already cordoned\n"},
 		{[]string{"cordon", "agent-01", "--message", "new disk"}, true, "new disk", "Node agent-01 marked cordoned\n"},
 		{[]string{"uncordon", "agent-01"}, false, "", "Node agent-01 marked online\n"},
-		{[]string{"uncordon", "agent-01"}, false, "", "Node agent-01 is already online\n"},
+		{[]string{"uncordon", "agent-01"}, false, "", "Node agent-01 is not cordoned\n"},
 	} {
 		var out bytes.Buffer
 		cmd := NewCmdNode(f)
